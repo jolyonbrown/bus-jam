@@ -60,6 +60,7 @@ python3 -m http.server 8080   # then open http://localhost:8080
 | `js/levels.js` | The 32 levels (generated) |
 | `tools/gen.mjs` | Level generator: builds layouts, writes queues, grades difficulty with bots |
 | `tools/e2e.cjs` | Browser test that plays every level to the win screen |
+| `tools/palette.py` | Measures how far apart the colours are under simulated colour-deficient vision |
 
 Regenerate the levels with `node tools/gen.mjs write` (this rebuilds levels 13 onwards and leaves
 the first twelve as they are; add `--all` to rebuild those too), and check everything still plays

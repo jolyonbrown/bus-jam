@@ -22,16 +22,19 @@ function makePal(base, name) {
   };
 }
 
-// Chosen to stay apart at small sizes: the three warm colours differ in lightness as well as hue
-// (deep red, mid orange, pale yellow), and the same goes for blue, purple and cyan.
+// Chosen to stay apart at small sizes and for colour-deficient eyes, not just to look nice.
+// Colours that share a hue family differ in lightness too: deep red / mid orange / pale yellow,
+// and dark blue / light purple (to many eyes purple is simply "blue with some red", so with
+// equal lightness those two are indistinguishable). tools/palette.py measures every pair under
+// simulated protan, deutan and tritan vision; run it before changing any of these.
 export const PALETTE = {
-  r: makePal('#ea3b52', 'Red'),
-  b: makePal('#3a76f2', 'Blue'),
-  y: makePal('#ffd732', 'Yellow'),
-  g: makePal('#37bf66', 'Green'),
-  p: makePal('#a75cf0', 'Purple'),
-  o: makePal('#f6741e', 'Orange'),
-  c: makePal('#3fd6ee', 'Cyan'),
+  r: makePal('#ee2530', 'Red'),
+  b: makePal('#274eea', 'Blue'),
+  y: makePal('#ffe433', 'Yellow'),
+  g: makePal('#35a67d', 'Green'),
+  p: makePal('#c773f3', 'Purple'),
+  o: makePal('#f99d2e', 'Orange'),
+  c: makePal('#50e0f2', 'Cyan'),
 };
 export const COVER = makePal('#aeb6c4', 'Mystery');
 /** How a passenger looks while their colour is still hidden. */
