@@ -1,0 +1,418 @@
+// App shell: menus, HUD, tutorial tips, saving progress. The board itself lives in game.js.
+
+import { LEVELS } from './levels.js';
+import { Game } from './game.js';
+import * as audio from './audio.js';
+import * as D from './draw.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+
+// ---------------------------------------------------------------------------------------------
+// Saved progress
+// ---------------------------------------------------------------------------------------------
+const SAVE_KEY = 'mind-the-jam-v1';
+const save = { unlocked: 1, stars: [], sfx: true, music: true, seen: {} };
+try {
+  Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'));
+} catch { /* private mode, or corrupt data: start afresh */ }
+if (params.has('unlock')) save.unlocked = LEVELS.length;
+function persist() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* storage unavailable */ }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What each level teaches
+// ---------------------------------------------------------------------------------------------
+const INTROS = {
+  2: { key: 'bus', tag: 'New vehicle', title: 'Buses', text: 'Long, awkward to park, and they carry six passengers.', art: 'bus' },
+  3: { key: 'bubble', tag: 'New vehicle', title: 'Bubble cars', text: 'Tiny two-seaters. Handy for clearing a path, but they hog a whole bay.', art: 'bubble' },
+  4: { key: 'cones', tag: 'New hazard', title: 'Roadworks', text: 'Cones, planters and barriers never move. Find another way round.', art: 'cones' },
+  7: { key: 'mystery', tag: 'New twist', title: 'Under wraps', text: 'A covered vehicle keeps its colour secret until its way out is clear.', art: 'mystery' },
+};
+const FAIL_TIPS = [
+  'Read the queue from the front: the next few colours tell you which vehicles to free.',
+  'Every parked vehicle holds a bay until it is full. Don\'t bring out colours nobody is waiting for yet.',
+  'Sometimes you must dig a blocker out early. Check its passengers are not too far back in the queue.',
+  'Stuck? The lightbulb shows a safe move, at the cost of a star.',
+  'Small vehicles fill fast and free their bay quickly. Big ones sit there for a while.',
+];
+
+// ---------------------------------------------------------------------------------------------
+// Game + sizing
+// ---------------------------------------------------------------------------------------------
+let mode = 'title';      // title | levels | play
+let current = 0;
+let fails = 0;
+let hintUsed = false;
+let tutorialStep = 0;
+let attractTimer = 0;
+
+const game = new Game($('scene'), {
+  sfx: (name, a) => audio.play(name, a),
+  onEnd,
+  onProgress: (left) => { $('hud-left').textContent = left; },
+  onEvent,
+});
+
+function fit() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  if (mode === 'play') {
+    const r = $('hud').getBoundingClientRect();
+    game.topPad = Math.round(r.bottom + (r.height ? 8 : 62));
+    game.bottomPad = 8;
+  } else {
+    game.topPad = 12;
+    game.bottomPad = 8;
+  }
+  game.resize(vw, vh, dpr);
+}
+window.addEventListener('resize', fit);
+window.addEventListener('orientationchange', () => setTimeout(fit, 250));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+document.addEventListener('visibilitychange', () => {
+  audio.suspendAudio(document.hidden);
+  if (document.hidden) game.stop(); else game.start();
+});
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { game.repaint(); drawMascots(); });
+
+// ---------------------------------------------------------------------------------------------
+// Toasts
+// ---------------------------------------------------------------------------------------------
+let toastTimer = 0;
+function toast(html, ms = 4200) {
+  const t = $('toast');
+  t.innerHTML = html;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('show'); }
+
+// ---------------------------------------------------------------------------------------------
+// Screens
+// ---------------------------------------------------------------------------------------------
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle('menu', m !== 'play');
+  $('title').hidden = m !== 'title';
+  $('levels').hidden = m !== 'levels';
+  $('hud').hidden = m !== 'play';
+  $('sound-menu').hidden = true;
+  closeModal();
+  hideToast();
+}
+
+function startAttract() {
+  clearTimeout(attractTimer);
+  if (mode === 'play') return;
+  const pool = [2, 3, 4, 5, 6];
+  const i = pool[Math.floor(Math.random() * pool.length)];
+  fit();
+  game.load(LEVELS[i], { index: i, attract: true });
+}
+
+function showTitle() {
+  setMode('title');
+  const done = save.unlocked > 1 || (save.stars[0] || 0) > 0;
+  $('play-label').textContent = done ? (save.unlocked > LEVELS.length - 1 && (save.stars[LEVELS.length - 1] || 0) > 0 ? 'Play again' : 'Continue') : 'Play';
+  startAttract();
+}
+
+const STAR = '<svg viewBox="0 0 24 24"><path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.7 1.2 6.6L12 17.7l-5.9 3.1 1.2-6.6L2.5 9.5l6.6-.9z"/></svg>';
+const LOCK = '<svg class="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+function showLevels() {
+  setMode('levels');
+  if (!game.attract) startAttract();
+  const grid = $('level-grid');
+  grid.innerHTML = '';
+  let total = 0;
+  LEVELS.forEach((lv, i) => {
+    const stars = save.stars[i] || 0;
+    total += stars;
+    const b = document.createElement('button');
+    const locked = i + 1 > save.unlocked;
+    b.className = 'tile' + (locked ? ' locked' : '') + (!locked && !stars && i + 1 === save.unlocked ? ' next' : '');
+    b.style.animationDelay = `${i * 28}ms`;
+    if (locked) {
+      b.innerHTML = `${LOCK}<span class="num">${i + 1}</span>`;
+      b.disabled = true;
+      b.setAttribute('aria-label', `Level ${i + 1}, locked`);
+    } else {
+      b.innerHTML = `<span class="num">${i + 1}</span><span class="nm">${lv.name}</span><span class="stars">${[0, 1, 2].map((k) => STAR.replace('<svg', `<svg class="${k < stars ? 'on' : ''}"`)).join('')}</span>`;
+      b.setAttribute('aria-label', `Level ${i + 1}, ${lv.name}, ${stars} of 3 stars`);
+      b.addEventListener('click', () => { audio.play('click'); startLevel(i, true); });
+    }
+    grid.appendChild(b);
+  });
+  $('star-total').textContent = `${total}/${LEVELS.length * 3}`;
+}
+
+function startLevel(i, fresh) {
+  clearTimeout(attractTimer);
+  current = i;
+  if (fresh) fails = 0;
+  hintUsed = false;
+  tutorialStep = 0;
+  setMode('play');
+  $('hud-num').textContent = `Level ${i + 1}`;
+  $('hud-name').textContent = LEVELS[i].name;
+  $('btn-hint').classList.remove('used');
+  fit();
+  game.load(LEVELS[i], { index: i });
+  const intro = INTROS[i];
+  if (intro && !save.seen[intro.key]) {
+    save.seen[intro.key] = true;
+    persist();
+    showIntro(intro);
+  } else {
+    levelTips();
+  }
+}
+
+function levelTips() {
+  if (current === 0) {
+    tutorialPoint();
+    toast('The queue wants a <b>red</b> ride first. Tap a red car with a clear road ahead!', 0);
+  } else if (current === 1 && !save.seen.bays) {
+    save.seen.bays = true;
+    persist();
+    toast('Only <b>3 bays</b> here. If they are all taken and the next passenger can\'t board, you\'re jammed!', 7000);
+  }
+}
+
+/** Point at a sensible vehicle on the first level (does not count as a hint). */
+function tutorialPoint() {
+  const sim = game.sim;
+  if (!sim || sim.status !== 'playing') return;
+  const need = sim.queue[sim.qi];
+  const movable = sim.movable();
+  const id = movable.find((m) => sim.vehicles[m].color === need) ?? movable[0];
+  if (id !== undefined) game.showPointer(id);
+}
+
+function onEvent(type) {
+  if (mode !== 'play') return;
+  if (type === 'blocked' && !save.seen.blocked) {
+    save.seen.blocked = true;
+    persist();
+    toast('<b>Boxed in!</b> A vehicle can only leave if the road in front of it is clear.', 4800);
+  }
+  if (current === 0) {
+    if (type === 'move') {
+      tutorialStep++;
+      game.showPointer(-1);
+      if (tutorialStep === 1) toast('Passengers only board a vehicle of <b>their own colour</b>.', 0);
+      else if (tutorialStep === 2) toast('A full vehicle drives away and <b>frees its bay</b>.', 0);
+      else toast('Empty the car park and the queue to win!', 5000);
+    } else if (type === 'full') {
+      setTimeout(() => { if (mode === 'play' && current === 0) tutorialPoint(); }, 350);
+    }
+  }
+  if (type === 'reveal' && !save.seen.reveal) {
+    save.seen.reveal = true;
+    persist();
+    toast('The cover is off! Now you know who it is for.', 3500);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modals
+// ---------------------------------------------------------------------------------------------
+function openModal(html) {
+  $('card').innerHTML = html;
+  // Restart the entrance animation.
+  $('modal').hidden = true;
+  void $('modal').offsetWidth;
+  $('modal').hidden = false;
+  const first = $('card').querySelector('.btn');
+  if (first) first.focus({ preventScroll: true });
+}
+function closeModal() { $('modal').hidden = true; }
+
+function showIntro(intro) {
+  openModal(`
+    <span class="tag">${intro.tag}</span>
+    <h2>${intro.title}</h2>
+    <canvas class="art" id="intro-art" width="440" height="260"></canvas>
+    <p class="sub">${intro.text}</p>
+    <div class="actions"><button class="btn" id="m-ok">Got it!</button></div>`);
+  drawIntroArt(intro.art);
+  $('m-ok').addEventListener('click', () => { audio.play('click'); closeModal(); levelTips(); });
+}
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60), r = Math.floor(s % 60);
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function onEnd(result, stats, attract) {
+  if (attract) {
+    attractTimer = setTimeout(startAttract, result === 'won' ? 900 : 300);
+    return;
+  }
+  if (mode !== 'play') return;
+  hideToast();
+  game.showPointer(-1);
+  if (result === 'won') {
+    const stars = Math.max(1, 3 - fails - (hintUsed ? 1 : 0));
+    save.stars[current] = Math.max(save.stars[current] || 0, stars);
+    save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, current + 2));
+    persist();
+    const last = current === LEVELS.length - 1;
+    const total = save.stars.reduce((a, b) => a + (b || 0), 0);
+    const praise = stars === 3 ? ['Spotless!', 'First-class!', 'Smooth operator!', 'Right on time!'][current % 4] : stars === 2 ? 'Nicely done!' : 'Made it!';
+    openModal(`
+      <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
+      <h2>${last ? 'Town unjammed!' : praise}</h2>
+      <div class="big-stars">${[0, 1, 2].map((k) => STAR.replace('<svg', `<svg class="${k < stars ? 'on' : ''}" style="animation-delay:${0.25 + k * 0.28}s"`)).join('')}</div>
+      <p class="sub">${last ? `You cleared every level with ${total} of ${LEVELS.length * 3} stars.` : stars === 3 ? 'No jams, no hints. Three stars!' : hintUsed && fails === 0 ? 'Solved with a hint. Go without for three stars.' : 'Win first time, without hints, for three stars.'}</p>
+      <div class="stats"><span>Time <b>${fmtTime(stats.time)}</b></span><span>Bumps <b>${stats.bumps}</b></span></div>
+      <div class="actions">
+        ${last ? '<button class="btn" id="m-levels2">Level select</button>' : '<button class="btn" id="m-next">Next level</button>'}
+        <div class="row"><button class="btn plain" id="m-replay">Replay</button>${last ? '' : '<button class="btn plain" id="m-levels">Levels</button>'}</div>
+      </div>`);
+    for (let k = 0; k < stars; k++) setTimeout(() => { if (!$('modal').hidden) audio.play('star', k); }, 330 + k * 280);
+    const next = $('m-next');
+    if (next) next.addEventListener('click', () => { audio.play('click'); startLevel(current + 1, true); });
+    for (const id of ['m-levels', 'm-levels2']) if ($(id)) $(id).addEventListener('click', () => { audio.play('click'); showLevels(); });
+    $('m-replay').addEventListener('click', () => { audio.play('click'); startLevel(current, true); });
+  } else {
+    fails++;
+    openModal(`
+      <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
+      <h2 class="bad">Jammed!</h2>
+      <p class="sub">Every bay is taken and the next passenger has no ride.</p>
+      <p class="tip">${FAIL_TIPS[(fails - 1 + current) % FAIL_TIPS.length]}</p>
+      <div class="actions">
+        <button class="btn" id="m-retry">Try again</button>
+        <div class="row"><button class="btn plain" id="m-levels">Levels</button></div>
+      </div>`);
+    $('m-retry').addEventListener('click', () => { audio.play('click'); startLevel(current, false); });
+    $('m-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Little illustrations
+// ---------------------------------------------------------------------------------------------
+function drawMascots() {
+  const c = $('mascots');
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
+  const u = 96;
+  const look = (n) => ({ look: D.makeLook(n), pop: 1 });
+  D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 118, y: 150, ang: -0.12, u, seats: [look(1), look(2), look(3)], arrow: 1 });
+  D.drawVehicle(ctx, { len: 3, pal: D.PALETTE.y, x: 396, y: 96, ang: 0.06, u, seats: [look(4), look(5), look(6), look(7), look(8)], arrow: 1 });
+  D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.b, x: 572, y: 170, ang: 0.2, u, seats: [look(9)], arrow: 1 });
+  for (let i = 0; i < 3; i++) D.drawPerson(ctx, 250 + i * 46, 200 - (i === 1 ? 8 : 0), 17, { pal: [D.PALETTE.g, D.PALETTE.p, D.PALETTE.o][i], look: D.makeLook(20 + i), mood: 'happy' });
+}
+
+function drawIntroArt(kind) {
+  const c = $('intro-art');
+  const ctx = c.getContext('2d');
+  const u = 92;
+  const look = (n) => ({ look: D.makeLook(n), pop: 1 });
+  ctx.fillStyle = '#5e6474';
+  D.rr(ctx, 6, 6, c.width - 12, c.height - 12, 34);
+  ctx.fill();
+  if (kind === 'bus') {
+    D.drawVehicle(ctx, { len: 3, pal: D.PALETTE.g, x: 220, y: 150, ang: 0, u, seats: [look(1), look(2), look(3), look(4)], arrow: 1 });
+  } else if (kind === 'bubble') {
+    D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.p, x: 130, y: 150, ang: 0, u: u * 1.25, seats: [look(1)], arrow: 1 });
+    D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.o, x: 310, y: 150, ang: Math.PI / 2, u: u * 1.25, seats: [look(2), look(3)], arrow: 1 });
+  } else if (kind === 'cones') {
+    D.drawCone(ctx, 105, 160, u * 1.3);
+    D.drawPlanter(ctx, 220, 170, u * 1.3, 0);
+    D.drawBarrier(ctx, 340, 165, u * 1.3);
+  } else {
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 135, y: 150, ang: 0, u, seats: [], cover: true });
+    D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.b, x: 335, y: 150, ang: Math.PI, u: u * 1.1, seats: [], cover: true });
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------------------------
+function applySound() {
+  audio.setSfx(save.sfx);
+  audio.setMusic(save.music);
+  $('opt-sfx').checked = save.sfx;
+  $('opt-music').checked = save.music;
+  $('chip-sfx').setAttribute('aria-pressed', String(save.sfx));
+  $('chip-music').setAttribute('aria-pressed', String(save.music));
+  $('btn-sound').classList.toggle('muted', !save.sfx && !save.music);
+  persist();
+}
+
+// Browsers only allow audio after a gesture.
+window.addEventListener('pointerdown', () => audio.initAudio(), { capture: true });
+window.addEventListener('keydown', () => audio.initAudio(), { capture: true });
+
+$('btn-play').addEventListener('click', () => {
+  audio.play('click');
+  const next = Math.min(save.unlocked, LEVELS.length) - 1;
+  const allDone = (save.stars[LEVELS.length - 1] || 0) > 0;
+  startLevel(allDone ? 0 : next, true);
+});
+$('btn-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
+$('btn-levels-back').addEventListener('click', () => { audio.play('click'); showTitle(); });
+$('btn-back').addEventListener('click', () => { audio.play('click'); showLevels(); });
+$('btn-restart').addEventListener('click', () => {
+  audio.play('click');
+  // Restarting a level you have already started counts as a failed attempt.
+  if (game.stats.moves > 0 && !game.ended) fails++;
+  startLevel(current, false);
+});
+$('btn-hint').addEventListener('click', () => {
+  if (game.ended) return;
+  audio.play('click');
+  const id = game.hint();
+  if (id >= 0) {
+    if (!hintUsed) toast('Try this one. <b>Hints cost a star</b>, so use them wisely!', 3800);
+    hintUsed = true;
+    $('btn-hint').classList.add('used');
+  } else if (id === -1) {
+    toast('There is <b>no way out</b> from here. Hit restart and try another order.', 5000);
+  } else {
+    toast('This one has me stumped too!', 3000);
+  }
+});
+$('btn-sound').addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio.play('click');
+  $('sound-menu').hidden = !$('sound-menu').hidden;
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!$('sound-menu').hidden && !e.target.closest('#sound-menu') && !e.target.closest('#btn-sound')) $('sound-menu').hidden = true;
+});
+$('opt-sfx').addEventListener('change', (e) => { save.sfx = e.target.checked; applySound(); audio.play('click'); });
+$('opt-music').addEventListener('change', (e) => { save.music = e.target.checked; applySound(); });
+$('chip-sfx').addEventListener('click', () => { save.sfx = !save.sfx; applySound(); audio.play('click'); });
+$('chip-music').addEventListener('click', () => { save.music = !save.music; applySound(); });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('sound-menu').hidden) $('sound-menu').hidden = true;
+    else if (mode === 'play' && $('modal').hidden) showLevels();
+    else if (mode === 'levels') showTitle();
+  } else if (mode === 'play' && $('modal').hidden) {
+    if (e.key === 'r' || e.key === 'R') $('btn-restart').click();
+    else if (e.key === 'h' || e.key === 'H') $('btn-hint').click();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------------------------
+applySound();
+drawMascots();
+if (params.has('speed')) game.timeScale = Math.max(0.1, Number(params.get('speed')) || 1);
+window.__mtj = { game, LEVELS, save, startLevel, showLevels, showTitle };
+fit();
+const jump = Number(params.get('level'));
+if (jump >= 1 && jump <= LEVELS.length) startLevel(jump - 1, true);
+else showTitle();
+game.start();

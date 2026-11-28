@@ -1,0 +1,309 @@
+// Layout maths and the static scenery (grass, roads, bays, pavement) for a level.
+
+import * as D from './draw.js';
+
+// All in cell units.
+export const M = {
+  pave: 2.45, street: 1.15, bayD: 3.2, top: 1.5, side: 1.2, bottom: 1.15,
+  marginX: 0.35, marginB: 0.35, bayW: 1.08, lane: 0.37,
+};
+
+export function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function computeLayout(level, vw, vh, topPad, bottomPad) {
+  const W = level.w, H = level.h, B = level.bays;
+  const ringW = Math.max(W + 2 * M.side, B * M.bayW + 0.7);
+  const totalW = ringW + 2 * M.marginX;
+  const totalH = M.pave + M.street + M.bayD + M.top + H + M.bottom + M.marginB;
+  const availH = vh - topPad - bottomPad;
+  const u = Math.max(12, Math.min(vw / totalW, availH / totalH, 60));
+  const cx = vw / 2;
+  const y0 = topPad + Math.max(0, (availH - totalH * u) * 0.4);
+  const L = { u, vw, vh, W, H, B, cx };
+  L.paveY0 = y0;
+  L.paveY1 = y0 + M.pave * u;
+  L.streetY0 = L.paveY1;
+  L.streetY1 = L.streetY0 + M.street * u;
+  L.yS = (L.streetY0 + L.streetY1) / 2;
+  L.bayY0 = L.streetY1;
+  L.bayY1 = L.bayY0 + M.bayD * u;
+  L.lotY = L.bayY1 + M.top * u;
+  L.lotX = cx - (W * u) / 2;
+  L.lotX1 = L.lotX + W * u;
+  L.lotY1 = L.lotY + H * u;
+  L.yT = (L.bayY1 + L.lotY) / 2;
+  L.laneE = L.yT - M.lane * u; // eastbound traffic keeps left (north), as in Britain
+  L.laneW = L.yT + M.lane * u;
+  L.ringX0 = cx - (ringW * u) / 2;
+  L.ringX1 = cx + (ringW * u) / 2;
+  L.xL = (L.ringX0 + L.lotX) / 2;
+  L.xR = (L.ringX1 + L.lotX1) / 2;
+  L.ringY1 = L.lotY1 + M.bottom * u;
+  L.yB = (L.lotY1 + L.ringY1) / 2;
+  L.bays = [];
+  for (let i = 0; i < B; i++) L.bays.push({ x: cx + (i - (B - 1) / 2) * M.bayW * u });
+  // Queue: front at the right-hand end of the kerbside row, snaking back along a second row.
+  L.qYA = L.paveY1 - 0.4 * u;
+  L.qYB = L.qYA - 0.82 * u;
+  L.qXF = L.ringX1 - 0.5 * u;
+  L.qXL = L.ringX0 + 0.6 * u;
+  L.qR = (L.qYA - L.qYB) / 2;
+  L.qLA = L.qXF - L.qXL;
+  L.qArc = Math.PI * L.qR;
+  L.spacing = 0.55 * u;
+  L.personR = 0.18 * u;
+  return L;
+}
+
+/** Position of a queue slot `d` pixels behind the front of the queue. */
+export function queuePos(L, d) {
+  if (d <= L.qLA) return { x: L.qXF - d, y: L.qYA };
+  const e = d - L.qLA;
+  if (e <= L.qArc) {
+    const th = e / L.qR;
+    return { x: L.qXL - L.qR * Math.sin(th), y: (L.qYA + L.qYB) / 2 + L.qR * Math.cos(th) };
+  }
+  return { x: L.qXL + (e - L.qArc), y: L.qYB };
+}
+
+export function cellCenter(L, cx, cy) {
+  return { x: L.lotX + (cx + 0.5) * L.u, y: L.lotY + (cy + 0.5) * L.u };
+}
+
+function arrowMark(ctx, x, y, ang, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.beginPath();
+  ctx.moveTo(-s, -s * 0.16); ctx.lineTo(s * 0.15, -s * 0.16); ctx.lineTo(s * 0.15, -s * 0.5);
+  ctx.lineTo(s, 0);
+  ctx.lineTo(s * 0.15, s * 0.5); ctx.lineTo(s * 0.15, s * 0.16); ctx.lineTo(-s, s * 0.16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+export function paintScenery(ctx, L, level, seed) {
+  const { u, vw, vh } = L;
+  const rand = mulberry32(seed * 7919 + 13);
+
+  // --- grass ---
+  ctx.fillStyle = '#8fd273';
+  ctx.fillRect(0, 0, vw, vh);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  const band = 1.6 * u;
+  for (let x = -vh; x < vw + band; x += band * 2) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0); ctx.lineTo(x + band, 0); ctx.lineTo(x + band + vh * 0.5, vh); ctx.lineTo(x + vh * 0.5, vh);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const blots = Math.round((vw * vh) / (u * u * 9));
+  for (let i = 0; i < blots; i++) {
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(40,120,60,0.06)' : 'rgba(250,255,170,0.07)';
+    ctx.beginPath();
+    ctx.ellipse(rand() * vw, rand() * vh, (0.6 + rand() * 1.8) * u, (0.3 + rand() * 0.8) * u, rand() * 3, 0, 6.2832);
+    ctx.fill();
+  }
+  const flowers = Math.round((vw * vh) / (u * u * 2.2));
+  for (let i = 0; i < flowers; i++) {
+    const x = rand() * vw, y = rand() * vh;
+    const t = rand();
+    if (t < 0.45) {
+      // grass tuft
+      ctx.strokeStyle = 'rgba(46,130,62,0.5)';
+      ctx.lineWidth = Math.max(1, u * 0.03);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x - u * 0.06, y); ctx.lineTo(x - u * 0.09, y - u * 0.1);
+      ctx.moveTo(x, y); ctx.lineTo(x, y - u * 0.14);
+      ctx.moveTo(x + u * 0.06, y); ctx.lineTo(x + u * 0.09, y - u * 0.1);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = ['#ffffff', '#fff1a3', '#ffc2dc', '#ffffff'][Math.floor(rand() * 4)];
+      const pr = u * 0.035;
+      for (let k = 0; k < 4; k++) {
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(k * 1.57) * pr, y + Math.sin(k * 1.57) * pr, pr, 0, 6.2832);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffb400';
+      ctx.beginPath(); ctx.arc(x, y, pr * 0.7, 0, 6.2832); ctx.fill();
+    }
+  }
+
+  // --- kerbs (drawn as a slightly larger shape underneath the tarmac) ---
+  const k = 0.09 * u;
+  const cr = 0.75 * u;
+  ctx.fillStyle = '#d8d2c2';
+  ctx.fillRect(0, L.streetY0, vw, L.streetY1 - L.streetY0 + k);
+  D.rr(ctx, L.ringX0 - k, L.streetY0, L.ringX1 - L.ringX0 + 2 * k, L.ringY1 - L.streetY0 + k, cr + k);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(20,30,40,0.14)';
+  D.rr(ctx, L.ringX0 - k, L.streetY0 + k * 0.6, L.ringX1 - L.ringX0 + 2 * k, L.ringY1 - L.streetY0 + k, cr + k);
+  ctx.fill();
+  ctx.fillRect(0, L.streetY1 + k, vw, k * 0.6);
+
+  // --- tarmac ---
+  const tarmac = '#5e6474';
+  ctx.fillStyle = tarmac;
+  ctx.fillRect(0, L.streetY0, vw, L.streetY1 - L.streetY0);
+  D.rr(ctx, L.ringX0, L.streetY0 - cr, L.ringX1 - L.ringX0, L.ringY1 - L.streetY0 + cr, cr);
+  ctx.fill();
+  // speckle
+  const specks = Math.round(((L.ringX1 - L.ringX0) * (L.ringY1 - L.streetY0)) / (u * u) * 5);
+  for (let i = 0; i < specks; i++) {
+    ctx.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)';
+    const x = L.ringX0 + rand() * (L.ringX1 - L.ringX0), y = L.streetY0 + rand() * (L.ringY1 - L.streetY0);
+    ctx.fillRect(x, y, u * 0.04, u * 0.04);
+  }
+
+  // --- pavement ---
+  ctx.fillStyle = '#e9e2d2';
+  ctx.fillRect(0, L.paveY0, vw, L.paveY1 - L.paveY0);
+  ctx.strokeStyle = 'rgba(120,105,80,0.13)';
+  ctx.lineWidth = Math.max(1, u * 0.02);
+  ctx.beginPath();
+  const tile = 0.6125 * u;
+  for (let y = L.paveY0 + tile; y < L.paveY1 - 2; y += tile) { ctx.moveTo(0, y); ctx.lineTo(vw, y); }
+  let row = 0;
+  for (let y = L.paveY0; y < L.paveY1 - 2; y += tile, row++) {
+    for (let x = (L.cx % (tile * 2)) - tile * 2 + (row % 2 ? tile : 0); x < vw; x += tile * 2) {
+      ctx.moveTo(x, y); ctx.lineTo(x, Math.min(y + tile, L.paveY1));
+    }
+  }
+  ctx.stroke();
+  // kerb stone along the street
+  ctx.fillStyle = '#cfc8b6';
+  ctx.fillRect(0, L.paveY1 - 0.11 * u, vw, 0.11 * u);
+  ctx.fillStyle = 'rgba(60,50,40,0.25)';
+  ctx.fillRect(0, L.paveY1 - 0.015 * u, vw, 0.03 * u);
+  // back edge
+  ctx.fillStyle = 'rgba(60,50,40,0.18)';
+  ctx.fillRect(0, L.paveY0, vw, 0.05 * u);
+
+  // queue lane
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 0.5 * u;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(vw + u, L.qYB);
+  ctx.lineTo(L.qXL, L.qYB);
+  ctx.arc(L.qXL, (L.qYA + L.qYB) / 2, L.qR, -Math.PI / 2, Math.PI / 2, true);
+  ctx.lineTo(L.qXF, L.qYA);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(150,135,105,0.3)';
+  ctx.lineWidth = Math.max(1, 0.035 * u);
+  for (let x = L.qXL + 0.5 * u; x < vw; x += 1.1 * u) {
+    ctx.beginPath();
+    ctx.moveTo(x + 0.08 * u, L.qYB - 0.1 * u); ctx.lineTo(x - 0.04 * u, L.qYB); ctx.lineTo(x + 0.08 * u, L.qYB + 0.1 * u);
+    ctx.stroke();
+  }
+  for (let x = L.qXL + 0.8 * u; x < L.qXF - 0.7 * u; x += 1.1 * u) {
+    ctx.beginPath();
+    ctx.moveTo(x - 0.08 * u, L.qYA - 0.1 * u); ctx.lineTo(x + 0.04 * u, L.qYA); ctx.lineTo(x - 0.08 * u, L.qYA + 0.1 * u);
+    ctx.stroke();
+  }
+  // boarding spot
+  ctx.fillStyle = 'rgba(255,196,0,0.35)';
+  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * u, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = '#ffc400';
+  ctx.lineWidth = 0.06 * u;
+  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * u, 0, 6.2832); ctx.stroke();
+
+  // --- street markings ---
+  ctx.fillStyle = 'rgba(255,255,255,0.32)';
+  for (let x = L.cx % (3.2 * u) - 3.2 * u; x < vw + u; x += 3.2 * u) {
+    if (x > L.ringX0 - 0.6 * u && x < L.ringX1 + 0.6 * u) continue;
+    arrowMark(ctx, x, L.yS, 0, 0.3 * u);
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(0, L.streetY0 + 0.08 * u, vw, 0.035 * u);
+
+  // --- bays ---
+  const bw = M.bayW * u;
+  for (let i = 0; i < L.B; i++) {
+    const bx = L.bays[i].x;
+    ctx.fillStyle = 'rgba(22,26,44,0.2)';
+    D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, M.bayD * u - 0.2 * u, 0.16 * u);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 0.045 * u;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.font = `600 ${0.42 * u}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), bx, L.bayY1 - 0.48 * u);
+  }
+
+  // --- ring road markings ---
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ctx.lineWidth = 0.04 * u;
+  ctx.setLineDash([0.32 * u, 0.3 * u]);
+  ctx.beginPath();
+  ctx.moveTo(L.ringX0 + 0.5 * u, L.yT); ctx.lineTo(L.ringX1 - 0.5 * u, L.yT);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  for (let y = L.lotY + 1.0 * u; y < L.lotY1 - 0.3 * u; y += 2.4 * u) {
+    arrowMark(ctx, L.xL, y, -Math.PI / 2, 0.26 * u);
+    arrowMark(ctx, L.xR, y, -Math.PI / 2, 0.26 * u);
+  }
+  arrowMark(ctx, L.lotX + 0.8 * u, L.yB, Math.PI, 0.26 * u);
+  arrowMark(ctx, L.lotX1 - 0.8 * u, L.yB, 0, 0.26 * u);
+
+  // --- the lot ---
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  D.rr(ctx, L.lotX - 0.05 * u, L.lotY - 0.05 * u, L.W * u + 0.1 * u, L.H * u + 0.1 * u, 0.2 * u);
+  ctx.fill();
+  ctx.fillStyle = '#4b5160';
+  D.rr(ctx, L.lotX, L.lotY, L.W * u, L.H * u, 0.16 * u);
+  ctx.fill();
+  for (let y = 0; y < L.H; y++) {
+    for (let x = 0; x < L.W; x++) {
+      ctx.fillStyle = (x + y) % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.065)';
+      D.rr(ctx, L.lotX + x * u + 0.05 * u, L.lotY + y * u + 0.05 * u, 0.9 * u, 0.9 * u, 0.14 * u);
+      ctx.fill();
+    }
+  }
+
+  // --- hedge and street furniture behind the queue ---
+  for (let x = (L.cx % (0.85 * u)) - u; x < vw + u; x += 0.85 * u) {
+    D.drawBush(ctx, x + (rand() - 0.5) * 0.2 * u, L.paveY0 - 0.02 * u + (rand() - 0.5) * 0.08 * u, (0.42 + rand() * 0.1) * u, rand() < 0.5 ? 1 : 0);
+  }
+  D.drawLamp(ctx, L.ringX0 + 0.1 * u, L.paveY0 + 0.5 * u, u);
+  D.drawLamp(ctx, L.ringX1 - 0.1 * u, L.paveY0 + 0.5 * u, u);
+  D.drawBench(ctx, L.cx, L.paveY0 + 0.52 * u, u);
+  D.drawBusStopSign(ctx, L.qXF + 0.62 * u, L.qYA + 0.16 * u, u * 0.9);
+}
+
+/** Trees and bushes that live on the grass around the car park. */
+export function makeProps(L, seed) {
+  const { u, vw, vh } = L;
+  const rand = mulberry32(seed * 104729 + 7);
+  const props = [];
+  const grassArea = vw * vh - (L.ringX1 - L.ringX0 + u) * (L.ringY1 - L.paveY0 + u) - Math.max(0, vw - (L.ringX1 - L.ringX0)) * (L.streetY1 - L.paveY0);
+  const want = Math.min(34, Math.round(grassArea / (u * u * 7)));
+  let guard = 0;
+  while (props.length < want && guard++ < 600) {
+    const x = rand() * vw, y = L.streetY1 + 0.4 * u + rand() * (vh - L.streetY1);
+    const tree = rand() < 0.62;
+    const size = tree ? (0.42 + rand() * 0.26) * u : (0.3 + rand() * 0.16) * u;
+    const pad = tree ? size * 1.15 : size * 0.9;
+    if (x > L.ringX0 - pad && x < L.ringX1 + pad && y < L.ringY1 + pad + (tree ? size * 0.9 : 0)) continue;
+    if (y - size * 2 < L.streetY1 + 0.15 * u) continue;
+    if (props.some((p) => Math.hypot(p.x - x, p.y - y) < (p.size + size) * 0.95)) continue;
+    props.push({ kind: tree ? 'tree' : 'bush', x, y, size, tone: Math.floor(rand() * 3), phase: rand() * 6.28 });
+  }
+  props.sort((a, b) => a.y - b.y);
+  return props;
+}

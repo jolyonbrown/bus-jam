@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Mind the Jam!</title>
+  <meta name="description" content="A colour-matching traffic jam puzzle. Free the right vehicles from the car park, fill every seat and clear the queue.">
+  <meta name="theme-color" content="#8fd273">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta property="og:title" content="Mind the Jam!">
+  <meta property="og:description" content="Free the right vehicles from the car park, fill every seat and clear the queue.">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/fredoka-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="scene" aria-label="Game board"></canvas>
+  <div id="veil"></div>
+
+  <header id="hud" hidden>
+    <button class="icon-btn" id="btn-back" aria-label="Back to levels" title="Levels">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <div class="hud-title">
+      <div class="hud-level"><span id="hud-num">Level 1</span><span class="hud-count"><svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 21c0-4.4 3.4-7.5 7.5-7.5s7.5 3.1 7.5 7.5z"/></svg><b id="hud-left">0</b></span></div>
+      <div class="hud-name" id="hud-name">First Stop</div>
+    </div>
+    <div class="hud-right">
+      <button class="icon-btn" id="btn-hint" aria-label="Hint" title="Hint (costs a star)">
+        <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2.2h5c.1-1 .5-1.700 1.100-2.200A6 6 0 0 0 12 3z"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-restart" aria-label="Restart level" title="Restart">
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-sound" aria-label="Sound settings" title="Sound">
+        <svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path class="waves" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="cross" d="M16 9.500l5 5M21 9.500l-5 5"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="sound-menu" class="popover" hidden>
+    <label class="switch"><span>Sound effects</span><input type="checkbox" id="opt-sfx" checked><i></i></label>
+    <label class="switch"><span>Music</span><input type="checkbox" id="opt-music" checked><i></i></label>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <section id="title" class="screen">
+    <div class="title-wrap">
+      <canvas id="mascots" width="640" height="220"></canvas>
+      <h1 class="logo"><span class="logo-top">Mind the</span><span class="logo-main"><b>J</b><b>a</b><b>m</b><b>!</b></span></h1>
+      <p class="tagline">Untangle the car park. Fill every seat.</p>
+      <button class="btn big" id="btn-play"><svg viewBox="0 0 24 24"><path d="M7 4.500v15l13-7.500z"/></svg><span id="play-label">Play</span></button>
+      <button class="btn ghost" id="btn-levels">Choose level</button>
+      <div class="title-opts">
+        <button class="chip" id="chip-sfx" aria-pressed="true">Sound</button>
+        <button class="chip" id="chip-music" aria-pressed="true">Music</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="levels" class="screen" hidden>
+    <div class="levels-wrap">
+      <div class="levels-head">
+        <button class="icon-btn" id="btn-levels-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M14.500 5l-7 7 7 7"/></svg></button>
+        <h2>Choose a level</h2>
+        <div class="star-total"><svg viewBox="0 0 24 24"><path d="M12 2.500l2.900 6.100 6.600.900-4.800 4.700 1.200 6.600L12 17.700l-5.900 3.100 1.200-6.600L2.500 9.500l6.600-.900z"/></svg><span id="star-total">0/36</span></div>
+      </div>
+      <div class="level-grid" id="level-grid"></div>
+    </div>
+  </section>
+
+  <div id="modal" class="modal" hidden>
+    <div class="card" id="card"></div>
+  </div>
+
+  <noscript><p style="position:fixed;inset:0;display:grid;place-items:center;font:20px system-ui;background:#fff">Mind the Jam! needs JavaScript to run.</p></noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

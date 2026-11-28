@@ -1,0 +1,519 @@
+// Drawing primitives: vehicles, passengers, props. Everything is vector art drawn on a 2D canvas.
+// Solid objects use "sprite stacking": the same footprint drawn several times, each copy a little
+// higher up the screen, which gives a chunky toy-like 3D look that still works at any rotation.
+
+export function mix(a, b, t) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) * (1 - t) + ((pb >> 16) & 255) * t);
+  const g = Math.round(((pa >> 8) & 255) * (1 - t) + ((pb >> 8) & 255) * t);
+  const bl = Math.round((pa & 255) * (1 - t) + (pb & 255) * t);
+  return '#' + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
+}
+
+function makePal(base, name) {
+  return {
+    name,
+    base,
+    light: mix(base, '#ffffff', 0.22),
+    lighter: mix(base, '#ffffff', 0.5),
+    side: mix(base, '#1a1030', 0.28),
+    skirt: mix(base, '#141022', 0.55),
+    deep: mix(base, '#141022', 0.42),
+  };
+}
+
+export const PALETTE = {
+  r: makePal('#f24a55', 'Red'),
+  b: makePal('#3d7df6', 'Blue'),
+  y: makePal('#ffcb2e', 'Yellow'),
+  g: makePal('#3ec56c', 'Green'),
+  p: makePal('#a063f5', 'Purple'),
+  o: makePal('#ff8b2e', 'Orange'),
+  c: makePal('#2fd0e6', 'Cyan'),
+};
+export const COVER = makePal('#aeb6c4', 'Mystery');
+
+const GLASS = '#26344d';
+const GLASS_LIGHT = '#5f83b3';
+const TYRE = '#22252d';
+
+export function rr(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// Geometry per vehicle length, in cell units. x runs along the vehicle (front is +x).
+// glass/roof are [rearX, frontX, halfWidth, cornerRadius].
+const GEO = {
+  1: {
+    L: 0.78, W: 0.64, r: 0.22, body: 4, cab: 4,
+    glass: [-0.31, 0.2, 0.265, 0.17], roof: [-0.25, 0.08, 0.232, 0.13],
+    pips: [[-0.085, -0.105], [-0.085, 0.105]], pipR: 0.086,
+    arrow: [0.285, 0.055], wheels: [-0.18, 0.2], wheelLen: 0.2,
+  },
+  2: {
+    L: 1.78, W: 0.66, r: 0.17, body: 4, cab: 5,
+    glass: [-0.62, 0.42, 0.275, 0.13], roof: [-0.5, 0.2, 0.245, 0.1],
+    pips: [[0.02, -0.117], [0.02, 0.117], [-0.31, -0.117], [-0.31, 0.117]], pipR: 0.096,
+    arrow: [0.63, 0.1], wheels: [-0.52, 0.55], wheelLen: 0.3,
+  },
+  3: {
+    L: 2.8, W: 0.72, r: 0.13, body: 6, cab: 6, stripe: 4,
+    glass: [-1.35, 1.32, 0.325, 0.1], roof: [-1.29, 1.08, 0.295, 0.09],
+    pips: [[0.36, -0.14], [0.36, 0.14], [-0.2, -0.14], [-0.2, 0.14], [-0.76, -0.14], [-0.76, 0.14]], pipR: 0.108,
+    arrow: [0.83, 0.1], wheels: [-0.85, 0.92], wheelLen: 0.34,
+  },
+};
+
+export const STACK_STEP = 0.03;
+export function vehicleGeo(len) { return GEO[len]; }
+export function vehicleHeight(len) { const g = GEO[len]; return (g.body + g.cab + 1) * STACK_STEP; }
+
+/** Position (in cell units, vehicle-local) of seat number i. */
+export function seatLocal(len, i) { return GEO[len].pips[i]; }
+
+function chevron(ctx, x, s, lw, colour, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = lw;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.55, -s);
+  ctx.lineTo(x + s * 0.55, 0);
+  ctx.lineTo(x - s * 0.55, s);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+/**
+ * Draw a vehicle. v: { len, pal, x, y, ang, u, sx, sy, elev, seats:[{look,pop}], arrow, cover, flash }
+ */
+export function drawVehicle(ctx, v) {
+  const g = GEO[v.len];
+  const u = v.u;
+  const step = u * STACK_STEP;
+  let pal = v.cover ? COVER : v.pal;
+  if (v.flash > 0.01) {
+    const f = Math.min(1, v.flash);
+    pal = {
+      base: mix(pal.base, '#ffffff', f), light: mix(pal.light, '#ffffff', f), lighter: mix(pal.lighter, '#ffffff', f),
+      side: mix(pal.side, '#ffffff', f * 0.8), skirt: mix(pal.skirt, '#ffffff', f * 0.5), deep: mix(pal.deep, '#ffffff', f * 0.7),
+    };
+  }
+  const sx = (v.sx || 1) * u, sy = (v.sy || 1) * u;
+  const hl = g.L / 2, hw = g.W / 2;
+  const top = g.body + g.cab + 1;
+  const elev = v.elev || 0;
+
+  // Ground shadow
+  ctx.save();
+  ctx.translate(v.x + u * 0.05, v.y + u * 0.09);
+  ctx.rotate(v.ang);
+  ctx.scale(sx, sy);
+  ctx.fillStyle = 'rgba(10,14,30,0.26)';
+  rr(ctx, -hl - 0.02, -hw - 0.02, g.L + 0.04, g.W + 0.04, g.r + 0.02);
+  ctx.fill();
+  ctx.restore();
+
+  for (let k = 0; k <= top; k++) {
+    ctx.save();
+    ctx.translate(v.x, v.y - elev - k * step);
+    ctx.rotate(v.ang);
+    ctx.scale(sx, sy);
+
+    if (k <= 1) {
+      ctx.fillStyle = TYRE;
+      for (const wx of g.wheels) {
+        for (const side of [-1, 1]) {
+          rr(ctx, wx - g.wheelLen / 2, side * (hw + 0.035) - 0.07, g.wheelLen, 0.14, 0.05);
+          ctx.fill();
+        }
+      }
+    }
+
+    if (k >= 1 && k <= g.body) {
+      const isTop = k === g.body;
+      ctx.fillStyle = isTop ? pal.base : k === 1 ? pal.skirt : (g.stripe === k ? '#f4f1e6' : pal.side);
+      rr(ctx, -hl, -hw, g.L, g.W, g.r);
+      ctx.fill();
+      if (k >= 2) {
+        // Lights are painted on every body layer so they show on the visible flank too.
+        ctx.fillStyle = isTop ? '#fff6c9' : '#ffe58a';
+        for (const side of [-1, 1]) {
+          rr(ctx, hl - 0.085, side * (hw - 0.17) - 0.075, 0.085, 0.15, 0.035);
+          ctx.fill();
+        }
+        ctx.fillStyle = isTop ? '#ff6b6b' : '#d83a3a';
+        for (const side of [-1, 1]) {
+          rr(ctx, -hl, side * (hw - 0.15) - 0.065, 0.06, 0.13, 0.03);
+          ctx.fill();
+        }
+      }
+      if (isTop) {
+        // Soft sheen along the bonnet edge.
+        ctx.fillStyle = pal.light;
+        ctx.globalAlpha = 0.55;
+        rr(ctx, -hl + 0.1, -hw + 0.05, g.L - 0.2, 0.07, 0.035);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        if (v.len < 3 && !v.cover) chevron(ctx, g.arrow[0], g.arrow[1], v.len === 1 ? 0.045 : 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
+      }
+    } else if (k > g.body && k < top) {
+      const [x0, x1, ghw, gr] = g.glass;
+      ctx.fillStyle = GLASS;
+      rr(ctx, x0, -ghw, x1 - x0, ghw * 2, gr);
+      ctx.fill();
+      if (k === top - 1) {
+        // Windscreen glint
+        ctx.fillStyle = GLASS_LIGHT;
+        ctx.globalAlpha = 0.75;
+        rr(ctx, g.roof[1] + 0.03, -ghw + 0.05, x1 - g.roof[1] - 0.07, ghw * 0.8, 0.04);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    } else if (k === top) {
+      const [x0, x1, rhw, rad] = g.roof;
+      ctx.fillStyle = pal.light;
+      rr(ctx, x0, -rhw, x1 - x0, rhw * 2, rad);
+      ctx.fill();
+      ctx.fillStyle = pal.lighter;
+      ctx.globalAlpha = 0.5;
+      rr(ctx, x0 + 0.05, -rhw + 0.035, x1 - x0 - 0.1, 0.05, 0.025);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      if (v.cover) {
+        // Dust sheet: a couple of creases and a big question mark, kept upright.
+        ctx.strokeStyle = 'rgba(70,80,100,0.35)';
+        ctx.lineWidth = 0.02;
+        ctx.beginPath();
+        ctx.moveTo(x0 + 0.1, -rhw + 0.05); ctx.lineTo(x0 + 0.22, rhw - 0.05);
+        ctx.moveTo(x1 - 0.12, -rhw + 0.05); ctx.lineTo(x1 - 0.2, rhw - 0.05);
+        ctx.stroke();
+        ctx.rotate(-v.ang);
+        ctx.fillStyle = '#4c566b';
+        ctx.font = `700 ${v.len === 1 ? 0.3 : 0.4}px Fredoka, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const c = Math.cos(v.ang), s = Math.sin(v.ang);
+        const mx = (x0 + x1) / 2;
+        ctx.fillText('?', mx * c, mx * s + 0.02);
+      } else {
+        const seats = v.seats || [];
+        for (let i = 0; i < g.pips.length; i++) {
+          const [px, py] = g.pips[i];
+          const seat = seats[i];
+          ctx.fillStyle = pal.deep;
+          ctx.beginPath(); ctx.arc(px, py, g.pipR, 0, 6.2832); ctx.fill();
+          if (seat) {
+            const pop = seat.pop ?? 1;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.arc(px, py, g.pipR * 1.06 * pop, 0, 6.2832); ctx.fill();
+            ctx.fillStyle = seat.look.skin;
+            ctx.beginPath(); ctx.arc(px, py, g.pipR * 0.86 * pop, 0, 6.2832); ctx.fill();
+            // Hair: a cap on the side of the head facing away from the camera (screen-up).
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(-v.ang);
+            ctx.fillStyle = seat.look.hair;
+            ctx.beginPath();
+            ctx.arc(0, 0, g.pipR * 0.86 * pop, Math.PI * 1.08, Math.PI * 1.92);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          } else {
+            ctx.fillStyle = 'rgba(255,255,255,0.16)';
+            ctx.beginPath(); ctx.arc(px, py, g.pipR * 0.55, 0, 6.2832); ctx.fill();
+          }
+        }
+        if (v.len === 3) chevron(ctx, g.arrow[0], g.arrow[1], 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
+      }
+    }
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Passengers
+// ---------------------------------------------------------------------------------------------
+const SKINS = ['#ffe0c2', '#f6cba0', '#e0a878', '#b97d54', '#8a5a3c', '#fbd4b4'];
+const HAIRS = ['#2c2530', '#5a3a26', '#8c5a2e', '#d9a441', '#b5462f', '#e6e1d8', '#3b3f58'];
+
+export function makeLook(i) {
+  // Small deterministic hash so the crowd looks the same on every run of a level.
+  let h = (i + 1) * 2654435761 >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13;
+  h >>>= 0; // keep it unsigned so the modulo below can never go negative
+  return {
+    skin: SKINS[h % SKINS.length],
+    hair: HAIRS[(h >>> 5) % HAIRS.length],
+    style: (h >>> 10) % 5 % 4,
+    phase: ((h >>> 14) % 100) / 100,
+  };
+}
+
+/**
+ * Draw a passenger standing at (x, y) (feet position). r is the body radius in pixels.
+ * o: { pal, look, air (height above ground in px), squash, scale, mood }
+ */
+export function drawPerson(ctx, x, y, r, o) {
+  const scale = o.scale ?? 1;
+  const air = o.air || 0;
+  const sq = o.squash ?? 1;
+  const pal = o.pal;
+  const look = o.look;
+  // Shadow shrinks as the passenger jumps.
+  const sh = Math.max(0.35, 1 - air / (r * 9));
+  ctx.fillStyle = `rgba(10,14,30,${0.24 * sh})`;
+  ctx.beginPath();
+  ctx.ellipse(x, y + r * 0.28, r * 1.0 * sh * scale, r * 0.42 * sh * scale, 0, 0, 6.2832);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(x, y - air);
+  ctx.scale(scale * (2 - sq), scale * sq);
+  const up = o.mood === 'happy';
+
+  // Long hair sits behind everything else.
+  const hy = -r * 1.78, hr = r * 0.82;
+  if (look.style === 1) {
+    ctx.fillStyle = look.hair;
+    ctx.beginPath(); ctx.arc(0, hy + hr * 0.2, hr * 1.14, 0, 6.2832); ctx.fill();
+  }
+  // Body: a rounded peg with a darker rim along the bottom.
+  ctx.fillStyle = pal.side;
+  rr(ctx, -r, -r * 1.3, r * 2, r * 1.74, r * 0.9); ctx.fill();
+  ctx.fillStyle = pal.base;
+  rr(ctx, -r, -r * 1.3, r * 2, r * 1.5, r * 0.9); ctx.fill();
+  ctx.fillStyle = pal.light;
+  ctx.globalAlpha = 0.7;
+  rr(ctx, -r * 0.66, -r * 0.82, r * 0.3, r * 0.7, r * 0.15); ctx.fill();
+  ctx.globalAlpha = 1;
+  // Hands: by the sides, or thrown in the air mid-jump.
+  ctx.fillStyle = look.skin;
+  const hx = r * (up ? 1.12 : 1.0), hdy = up ? -r * 1.42 : -r * 0.42;
+  ctx.beginPath(); ctx.arc(-hx, hdy, r * 0.24, 0, 6.2832); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx, hdy, r * 0.24, 0, 6.2832); ctx.fill();
+
+  // Head
+  ctx.fillStyle = 'rgba(10,14,30,0.16)';
+  ctx.beginPath(); ctx.ellipse(0, -r * 1.02, hr * 0.78, hr * 0.26, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = look.skin;
+  ctx.beginPath(); ctx.arc(0, hy, hr, 0, 6.2832); ctx.fill();
+  // Hair / hat — always leaves the face clear.
+  const st = look.style;
+  if (st === 3) {
+    ctx.fillStyle = pal.deep;
+    ctx.beginPath(); ctx.arc(0, hy - hr * 0.12, hr * 1.04, Math.PI, 0); ctx.closePath(); ctx.fill();
+    rr(ctx, -hr * 1.3, hy - hr * 0.26, hr * 1.5, hr * 0.26, hr * 0.13); ctx.fill();
+    ctx.fillStyle = pal.light;
+    ctx.beginPath(); ctx.arc(0, hy - hr * 1.12, hr * 0.14, 0, 6.2832); ctx.fill();
+  } else {
+    ctx.fillStyle = look.hair;
+    ctx.beginPath();
+    ctx.arc(0, hy, hr * 1.04, Math.PI * 1.04, Math.PI * 1.96);
+    ctx.quadraticCurveTo(0, hy - hr * (st === 0 ? 0.5 : 0.1), -hr * 1.03, hy - hr * 0.13);
+    ctx.closePath();
+    ctx.fill();
+    if (st === 2) { ctx.beginPath(); ctx.arc(0, hy - hr * 1.08, hr * 0.4, 0, 6.2832); ctx.fill(); }
+  }
+  // Face
+  const ey = hy + hr * 0.3;
+  ctx.fillStyle = '#2a2233';
+  ctx.strokeStyle = '#2a2233';
+  ctx.lineWidth = Math.max(0.8, hr * 0.13);
+  ctx.lineCap = 'round';
+  if (o.mood === 'cross') {
+    ctx.beginPath();
+    ctx.moveTo(-hr * 0.56, ey - hr * 0.22); ctx.lineTo(-hr * 0.2, ey - hr * 0.06);
+    ctx.moveTo(hr * 0.56, ey - hr * 0.22); ctx.lineTo(hr * 0.2, ey - hr * 0.06);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(-hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, ey + hr * 0.62, hr * 0.2, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.arc(-hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(255,120,130,0.4)';
+    ctx.beginPath(); ctx.arc(-hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
+    if (up) { ctx.beginPath(); ctx.arc(0, ey + hr * 0.18, hr * 0.24, Math.PI * 0.12, Math.PI * 0.88); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Props
+// ---------------------------------------------------------------------------------------------
+export function drawCone(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.25)';
+  rr(ctx, x - u * 0.23, y - u * 0.13, u * 0.52, u * 0.42, u * 0.08); ctx.fill();
+  ctx.fillStyle = '#2f333d';
+  rr(ctx, x - u * 0.26, y - u * 0.2, u * 0.52, u * 0.42, u * 0.08); ctx.fill();
+  ctx.fillStyle = '#ff7a1a';
+  rr(ctx, x - u * 0.26, y - u * 0.24, u * 0.52, u * 0.42, u * 0.08); ctx.fill();
+  const n = 11;
+  for (let k = 0; k <= n; k++) {
+    const t = k / n;
+    const rad = u * (0.19 - 0.14 * t);
+    ctx.fillStyle = (t > 0.3 && t < 0.52) || (t > 0.7 && t < 0.84) ? '#fff6ea' : (k === n ? '#ffa457' : '#ff6a13');
+    ctx.beginPath();
+    ctx.arc(x, y - u * 0.05 - k * u * 0.04, rad, 0, 6.2832);
+    ctx.fill();
+  }
+}
+
+export function drawPlanter(ctx, x, y, u, sway) {
+  ctx.fillStyle = 'rgba(10,14,30,0.25)';
+  rr(ctx, x - u * 0.33, y - u * 0.2, u * 0.72, u * 0.62, u * 0.1); ctx.fill();
+  for (let k = 0; k <= 5; k++) {
+    ctx.fillStyle = k === 5 ? '#c98d54' : k % 2 ? '#8a5a34' : '#9c6a3e';
+    rr(ctx, x - u * 0.36, y - u * 0.3 - k * u * 0.035, u * 0.72, u * 0.62, u * 0.1); ctx.fill();
+  }
+  ctx.fillStyle = '#4a3222';
+  rr(ctx, x - u * 0.29, y - u * 0.405, u * 0.58, u * 0.47, u * 0.07); ctx.fill();
+  const blobs = [[-0.13, -0.02, 0.19], [0.13, 0.0, 0.18], [0, -0.14, 0.2], [0.02, 0.06, 0.16]];
+  for (let k = 0; k < 4; k++) {
+    for (const [bx, by, br] of blobs) {
+      ctx.fillStyle = ['#23803f', '#2e9a4c', '#3db55d', '#58cf74'][k];
+      ctx.beginPath();
+      ctx.arc(x + bx * u + sway * k * 0.3, y - u * 0.26 + by * u - k * u * 0.055, br * u * (1 - k * 0.14), 0, 6.2832);
+      ctx.fill();
+    }
+  }
+  ctx.fillStyle = '#ff8fb8';
+  ctx.beginPath(); ctx.arc(x - u * 0.1 + sway, y - u * 0.52, u * 0.045, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#ffe36e';
+  ctx.beginPath(); ctx.arc(x + u * 0.12 + sway, y - u * 0.44, u * 0.04, 0, 6.2832); ctx.fill();
+}
+
+export function drawBarrier(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.25)';
+  rr(ctx, x - u * 0.36, y - u * 0.02, u * 0.8, u * 0.3, u * 0.06); ctx.fill();
+  for (let k = 0; k <= 9; k++) {
+    const yy = y - u * 0.1 - k * u * 0.035;
+    if (k < 9) {
+      ctx.fillStyle = k < 2 ? '#5b616e' : '#e9edf2';
+      rr(ctx, x - u * 0.4, yy, u * 0.8, u * 0.24, u * 0.06); ctx.fill();
+      if (k >= 2) {
+        ctx.fillStyle = '#f0463c';
+        for (let i = 0; i < 3; i++) ctx.fillRect(x - u * 0.33 + i * u * 0.27, yy, u * 0.13, u * 0.24);
+      }
+    } else {
+      ctx.fillStyle = '#ffffff';
+      rr(ctx, x - u * 0.4, yy, u * 0.8, u * 0.24, u * 0.06); ctx.fill();
+      ctx.fillStyle = '#ff6b5e';
+      for (let i = 0; i < 3; i++) { rr(ctx, x - u * 0.33 + i * u * 0.27, yy + u * 0.02, u * 0.13, u * 0.2, u * 0.02); ctx.fill(); }
+    }
+  }
+  // Warning lamp
+  ctx.fillStyle = '#ffb300';
+  ctx.beginPath(); ctx.arc(x, y - u * 0.42, u * 0.07, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#fff3b0';
+  ctx.beginPath(); ctx.arc(x - u * 0.02, y - u * 0.44, u * 0.03, 0, 6.2832); ctx.fill();
+}
+
+export function drawTree(ctx, x, y, s, sway, tone) {
+  const greens = tone === 1
+    ? ['#1f7a48', '#2a9457', '#39ad66', '#55c67c']
+    : tone === 2 ? ['#3a8a2c', '#4ea33a', '#69bd4b', '#8bd565'] : ['#256f3a', '#318a48', '#42a659', '#62c273'];
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  ctx.beginPath(); ctx.ellipse(x + s * 0.18, y + s * 0.2, s * 0.95, s * 0.6, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#7a5233';
+  rr(ctx, x - s * 0.11, y - s * 0.5, s * 0.22, s * 0.6, s * 0.08); ctx.fill();
+  const blobs = [[-0.42, 0.05, 0.56], [0.42, 0.02, 0.56], [0, -0.3, 0.62], [0, 0.18, 0.56]];
+  for (let k = 0; k < 4; k++) {
+    ctx.fillStyle = greens[k];
+    for (const [bx, by, br] of blobs) {
+      ctx.beginPath();
+      ctx.arc(x + bx * s * (1 - k * 0.12) + sway * (k + 1) * 0.35, y - s * 0.75 + by * s - k * s * 0.2, br * s * (1 - k * 0.16), 0, 6.2832);
+      ctx.fill();
+    }
+  }
+}
+
+export function drawBush(ctx, x, y, s, tone) {
+  const greens = tone ? ['#2f8f47', '#43aa5c', '#63c577'] : ['#2b7f52', '#3a9a64', '#56b87d'];
+  ctx.fillStyle = 'rgba(10,14,30,0.18)';
+  ctx.beginPath(); ctx.ellipse(x + s * 0.1, y + s * 0.18, s * 0.9, s * 0.42, 0, 0, 6.2832); ctx.fill();
+  const blobs = [[-0.45, 0, 0.42], [0.45, 0.02, 0.4], [0, -0.1, 0.52]];
+  for (let k = 0; k < 3; k++) {
+    ctx.fillStyle = greens[k];
+    for (const [bx, by, br] of blobs) {
+      ctx.beginPath();
+      ctx.arc(x + bx * s, y + by * s - s * 0.1 - k * s * 0.16, br * s * (1 - k * 0.15), 0, 6.2832);
+      ctx.fill();
+    }
+  }
+}
+
+export function drawLamp(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  ctx.beginPath(); ctx.ellipse(x + u * 0.05, y + u * 0.03, u * 0.14, u * 0.07, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#4a5162';
+  rr(ctx, x - u * 0.035, y - u * 0.75, u * 0.07, u * 0.78, u * 0.03); ctx.fill();
+  ctx.fillStyle = '#353b49';
+  rr(ctx, x - u * 0.16, y - u * 0.84, u * 0.32, u * 0.12, u * 0.05); ctx.fill();
+  ctx.fillStyle = '#fff2b3';
+  rr(ctx, x - u * 0.12, y - u * 0.76, u * 0.24, u * 0.05, u * 0.02); ctx.fill();
+}
+
+export function drawBusStopSign(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  ctx.beginPath(); ctx.ellipse(x + u * 0.05, y + u * 0.03, u * 0.14, u * 0.07, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#596173';
+  rr(ctx, x - u * 0.035, y - u * 1.0, u * 0.07, u * 1.02, u * 0.03); ctx.fill();
+  ctx.fillStyle = '#1d4fd1';
+  rr(ctx, x - u * 0.27, y - u * 1.3, u * 0.54, u * 0.44, u * 0.1); ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = u * 0.035;
+  rr(ctx, x - u * 0.215, y - u * 1.245, u * 0.43, u * 0.33, u * 0.07); ctx.stroke();
+  // little bus pictogram
+  ctx.fillStyle = '#ffffff';
+  rr(ctx, x - u * 0.13, y - u * 1.19, u * 0.26, u * 0.19, u * 0.04); ctx.fill();
+  ctx.fillStyle = '#1d4fd1';
+  rr(ctx, x - u * 0.1, y - u * 1.165, u * 0.2, u * 0.07, u * 0.015); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(x - u * 0.075, y - u * 0.985, u * 0.03, 0, 6.2832); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + u * 0.075, y - u * 0.985, u * 0.03, 0, 6.2832); ctx.fill();
+}
+
+export function drawBench(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  rr(ctx, x - u * 0.42, y - u * 0.05, u * 0.9, u * 0.22, u * 0.05); ctx.fill();
+  for (let k = 0; k < 4; k++) {
+    ctx.fillStyle = k === 3 ? '#c88f58' : '#8d5f39';
+    rr(ctx, x - u * 0.45, y - u * 0.16 - k * u * 0.03, u * 0.9, u * 0.22, u * 0.05); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(90,55,30,0.5)';
+  ctx.lineWidth = u * 0.02;
+  ctx.beginPath();
+  ctx.moveTo(x - u * 0.4, y - u * 0.14); ctx.lineTo(x + u * 0.4, y - u * 0.14);
+  ctx.stroke();
+  for (let k = 0; k < 6; k++) {
+    ctx.fillStyle = k === 5 ? '#b57e4a' : '#7c5230';
+    rr(ctx, x - u * 0.45, y - u * 0.3 - k * u * 0.03, u * 0.9, u * 0.07, u * 0.03); ctx.fill();
+  }
+}
+
+/** Four-point sparkle. */
+export function drawSpark(ctx, x, y, s, rot) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * 6.2832;
+    const rad = i % 2 ? s * 0.32 : s;
+    ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
