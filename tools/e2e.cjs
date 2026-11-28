@@ -49,7 +49,7 @@ function serve() {
   };
 
   const count = await (async () => { const p = await open('?level=1&speed=8'); const n = await p.evaluate(() => window.__mtj.LEVELS.length); await p.close(); return n; })();
-  check(count === 12, `${count} levels present`);
+  check(count === 32, `${count} levels present`);
 
   for (let lv = 1; lv <= count; lv++) {
     const page = await open(`?level=${lv}&unlock&speed=8`);
@@ -62,7 +62,7 @@ function serve() {
     }
     let won = false;
     try {
-      await page.waitForSelector('#m-next, #m-levels2', { timeout: 20000 });
+      await page.waitForSelector('#m-next, #m-levels2', { timeout: 45000 });
       won = true;
     } catch { /* reported below */ }
     const state = await page.evaluate(() => ({ status: window.__mtj.game.sim.status, ended: window.__mtj.game.ended, left: document.getElementById('hud-left').textContent, stars: document.querySelectorAll('.big-stars svg.on').length }));
@@ -114,6 +114,41 @@ function serve() {
     });
     check(r.res === false && r.same, 'blocked vehicle refuses to move');
     check(r.hintOk, 'hint points at a movable vehicle');
+    await page.close();
+  }
+
+  // Later-level twists: clamped and padlocked vehicles refuse to move, hints still work.
+  {
+    const page = await open('?level=22&unlock&speed=4');
+    await dismissIntro(page);
+    const r = await page.evaluate(() => {
+      const g = window.__mtj.game, sim = g.sim;
+      const out = {};
+      for (const kind of ['clamp', 'lock']) {
+        const v = sim.vehicles.find((x) => x.inLot && sim.held(x) === kind);
+        const before = sim.key();
+        out[kind] = !!v && g.tapCar(v.id) === false && before === sim.key();
+      }
+      const hint = g.hint();
+      out.hint = hint >= 0 && sim.canExit(sim.vehicles[hint]);
+      return out;
+    });
+    check(r.clamp, 'clamped vehicle refuses to move');
+    check(r.lock, 'padlocked vehicle refuses to move');
+    check(r.hint, 'hint works on a level with clamps and locks');
+    await page.close();
+  }
+  {
+    const page = await open('?level=32&unlock&speed=4');
+    await dismissIntro(page);
+    const r = await page.evaluate(() => {
+      const g = window.__mtj.game;
+      const t0 = performance.now();
+      const hint = g.hint();
+      return { hint, ms: performance.now() - t0, closed: g.bayOpenVis.filter((o) => !o).length, garages: g.garages.length };
+    });
+    check(r.hint >= 0 && r.ms < 1500, `final level: hint answers in ${Math.round(r.ms)}ms`);
+    check(r.closed === 2 && r.garages === 3, 'final level starts with 2 closed bays and 3 garages');
     await page.close();
   }
 

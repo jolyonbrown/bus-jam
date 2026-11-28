@@ -15,6 +15,7 @@ const ACCEL = 36;
 const BRAKE = 30;
 const HOP_GAP = 0.085; // seconds between passengers
 const HOP_DUR = 0.36;
+const REVEAL_AT = 6;   // hidden passengers show their colour this close to the front
 
 const easeOutBack = (t) => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -119,18 +120,29 @@ export class Game {
     this.auto = opts.attract ? { moves: level.solution.slice(), i: 0, t: 1.4 } : null;
     this.introT = 0;
 
+    // Garage stock that has not rolled out yet is 'parked': it exists but is not on the board.
     this.cars = this.sim.vehicles.map((v) => ({
       id: v.id, len: v.len, dir: v.dir, color: v.color, pal: D.PALETTE[v.color], cap: v.cap,
-      cells: vehicleCells(v), state: 'lot', x: 0, y: 0, ang: DIR_ANG[v.dir],
+      cells: v.inLot ? vehicleCells(v) : [], state: v.inLot ? 'lot' : 'parked', x: 0, y: 0, ang: DIR_ANG[v.dir],
       path: null, s: 0, speed: 0, holdS: 0, bay: -1, seq: -1, wait: 0, ghost: 0, age: 0,
-      seats: [], landed: 0, cover: !!level.vehicles[v.id].mystery, flash: 0, squash: 0, elev: 0, vz: 0,
+      seats: [], landed: 0, cover: !!(level.vehicles[v.id] && level.vehicles[v.id].mystery), flash: 0, squash: 0, elev: 0, vz: 0,
       bump: null, wobble: 0, leaveT: 0, arrow: 1, intro: 0, puffT: 0, revealT: -1,
+      clamp: v.clamp, clampVis: v.clamp > 0, lock: v.lock, lockVis: v.lock >= 0, key: v.key,
+      releaseT: 0, badgePop: 0, spawnT: 1, garage: v.garage,
     }));
+    const hidden = new Uint8Array(level.queue.length);
+    for (const [a, b] of level.hidden || []) hidden.fill(1, a, b);
     this.people = [];
     for (let i = 0; i < level.queue.length; i++) {
-      this.people.push({ i, pal: D.PALETTE[level.queue[i]], look: D.makeLook(i + this.levelIndex * 131), d: 0, state: 'queue', idle: 0, x: 0, y: 0 });
+      this.people.push({ i, pal: D.PALETTE[level.queue[i]], look: D.makeLook(i + this.levelIndex * 131), d: 0, state: 'queue', idle: 0, x: 0, y: 0, hidden: !!hidden[i], pop: 0 });
     }
     this.obstacles = (level.obstacles || []).map((o, i) => ({ ...o, kind: (o.x * 7 + o.y * 13 + this.levelIndex) % 3, wobble: 0, i }));
+    this.garages = (level.garages || []).map((g, i) => ({ x: g.x, y: g.y, dir: g.dir, kind: 'garage', ids: this.sim.garages[i].ids, wobble: 0, i: i + this.obstacles.length }));
+    this.spawnQueue = [];
+    this.keyFlights = [];
+    // Closed bays open on screen when the passengers have visibly boarded, not the instant the
+    // rules say so.
+    this.bayOpenVis = level.bayOpen ? level.bayOpen.map((n) => n === 0) : null;
     this.bayQueue = Array.from({ length: level.bays }, () => []);
     this.bayBusy = new Array(level.bays).fill(null);
     this.relayout(true);
@@ -159,14 +171,14 @@ export class Game {
       const g = D.vehicleGeo(c.len);
       c.hl = (g.L / 2) * u; c.hw = (g.W / 2) * u;
       c.h = D.vehicleHeight(c.len) * u;
-      let sx = 0, sy = 0;
-      for (const [cx, cy] of c.cells) { const p = cellCenter(L, cx, cy); sx += p.x; sy += p.y; }
-      c.homeX = sx / c.len; c.homeY = sy / c.len;
+      this._setHome(c);
       c.sprite = null;
       if (c.state === 'lot') { c.x = c.homeX; c.y = c.homeY; c.ang = DIR_ANG[c.dir]; }
       else if (c.state === 'docked') { c.x = L.bays[c.bay].x; c.y = this._stopY(c); c.ang = -Math.PI / 2; }
     }
     for (const o of this.obstacles) { const p = cellCenter(L, o.x, o.y); o.px = p.x; o.py = p.y; }
+    for (const g of this.garages) { const p = cellCenter(L, g.x, g.y); g.px = p.x; g.py = p.y; }
+    this.hiddenSprite = null;
     for (const p of this.people) {
       p.sprite = null;
       if (p.state === 'queue') p.d = (p.i - this.queueHead) * L.spacing;
@@ -224,8 +236,15 @@ export class Game {
     this.quiet = q;
   }
 
+  _setHome(c) {
+    if (!c.cells.length) return;
+    let sx = 0, sy = 0;
+    for (const [cx, cy] of c.cells) { const p = cellCenter(this.L, cx, cy); sx += p.x; sy += p.y; }
+    c.homeX = sx / c.len; c.homeY = sy / c.len;
+  }
+
   isIdle() {
-    if (this.fifo.length || this.flights.length) return false;
+    if (this.fifo.length || this.flights.length || this.spawnQueue.length || this.keyFlights.length) return false;
     for (const c of this.cars) if (c.state === 'exiting' || c.state === 'leaving' || c.state === 'departing') return false;
     return true;
   }
@@ -269,12 +288,24 @@ export class Game {
 
   tapCar(id) {
     const c = this.cars[id];
-    if (!c || c.state !== 'lot' || this.ended) return false;
+    if (!c || this.ended) return false;
+    // A vehicle the rules have already rolled out of its garage, but the screen has not yet.
+    if (c.state === 'parked' && this.sim.vehicles[id].inLot) this._startSpawn(id);
+    if (c.state !== 'lot') return false;
     const v = this.sim.vehicles[id];
     const L = this.L, u = L.u;
     if (this.sim.status !== 'playing') {
       c.wobble = 1;
       this.sfx('nope');
+      return false;
+    }
+    const held = this.sim.held(v);
+    if (held) {
+      c.wobble = 1;
+      c.badgePop = 1;
+      this.stats.bumps++;
+      this.sfx('nope');
+      this.emit('held', { id, kind: held, left: v.clamp - this.sim.moves });
       return false;
     }
     const blk = this.sim.blocker(v);
@@ -297,10 +328,11 @@ export class Game {
     // Pick a bay: prefer one nobody is using or heading for, then the nearest.
     let bay = -1, bestScore = Infinity;
     for (let b = 0; b < this.sim.bays.length; b++) {
-      if (this.sim.bays[b] !== -1) continue;
+      if (this.sim.bays[b] !== -1 || !this.sim.bayIsOpen(b)) continue;
       const score = this.bayQueue[b].length * 100 + Math.abs(L.bays[b].x - c.x) / u;
       if (score < bestScore) { bestScore = score; bay = b; }
     }
+    const movesBefore = this.sim.moves;
     const events = this.sim.move(id, bay);
     if (!events) return false;
     this.stats.moves++;
@@ -314,21 +346,72 @@ export class Game {
     c.holdS = this._holdS(c);
     c.squash = -0.6;
     this.bayQueue[bay].push(id);
-    for (const e of events) if (e.t === 'board') this.fifo.push(e);
+    for (const e of events) {
+      if (e.t === 'board') this.fifo.push(e);
+      else if (e.t === 'spawn') this.spawnQueue.push({ id: e.id, after: id });
+    }
+    // Every departure brings the clamps one step closer to coming off.
+    for (const o of this.cars) {
+      if (o.clampVis && o.clamp > movesBefore && o.clamp <= this.sim.moves) o.releaseT = 0.3;
+      else if (o.clampVis) o.badgePop = Math.max(o.badgePop, 0.6);
+    }
+    // The key is thrown across to whatever it unlocks.
+    if (c.key >= 0) {
+      const target = this.cars.find((o) => o.lock === c.key && o.lockVis);
+      if (target) this.keyFlights.push({ tag: c.key, to: target, x0: c.x, y0: c.y - c.h, t: 0 });
+    }
     this.sfx('vroom', c.len);
     this._refreshArrows();
     this.emit('move', { id, status: this.sim.status });
     return true;
   }
 
-  /** Ask the solver for a good next vehicle. Returns its id, or -1 when the position is lost. */
+  /** Bring a vehicle out of its garage on screen. */
+  _startSpawn(id) {
+    const k = this.spawnQueue.findIndex((q) => q.id === id);
+    if (k < 0) return;
+    this.spawnQueue.splice(k, 1);
+    const c = this.cars[id];
+    const g = this.garages.find((gg) => gg.ids.includes(id));
+    c.cells = vehicleCells(this.sim.vehicles[id]);
+    this._setHome(c);
+    c.state = 'lot';
+    c.intro = 1;
+    c.spawnT = this.quiet ? 1 : 0;
+    c.fromX = g.px; c.fromY = g.py;
+    c.x = this.quiet ? c.homeX : g.px; c.y = this.quiet ? c.homeY : g.py;
+    c.ang = DIR_ANG[c.dir];
+    g.wobble = 1;
+    this.sfx('spawn');
+    this._refreshArrows();
+  }
+
+  /**
+   * Ask the solver for a good next vehicle. Returns its id; -1 when the position is lost;
+   * -2 when nothing sensible can be suggested. `this.hintSure` says whether the suggestion is
+   * proven to lead to a win or is only the most promising-looking move.
+   */
   hint() {
     if (!this.sim || this.sim.status !== 'playing') return -1;
-    const res = solve(this.sim, 250000);
-    if (!res.solvable) return res.aborted ? -2 : -1;
-    this.pointerId = res.moves[0];
+    const res = solve(this.sim, 80000, 320);
+    this.hintSure = res.solvable;
+    let id = -2;
+    if (res.solvable) id = res.moves[0];
+    else if (!res.aborted) return -1;
+    else {
+      // Too tangled to search to the end in time: fall back on digging towards the front
+      // passenger's colour, which is right far more often than not.
+      const plan = this.sim.frontPlan();
+      if (!plan) return -1;
+      const need = this.sim.queue[this.sim.qi];
+      const movable = this.sim.movable();
+      const pick = movable.find((m) => this.sim.vehicles[m].color === need) ?? movable.find((m) => plan.has(m));
+      if (pick === undefined) return -2;
+      id = pick;
+    }
+    this.pointerId = id;
     this.stats.hints++;
-    return this.pointerId;
+    return id;
   }
 
   showPointer(id) { this.pointerId = id; }
@@ -443,8 +526,27 @@ export class Game {
       }
     }
 
+    // Garages roll out their next vehicle once the one in front has pulled clear.
+    for (let k = this.spawnQueue.length - 1; k >= 0; k--) {
+      const t = this.cars[this.spawnQueue[k].after];
+      if (t.state !== 'exiting' || t.s > t.hl * 2 + 0.4 * u) this._startSpawn(this.spawnQueue[k].id);
+    }
+    for (let k = this.keyFlights.length - 1; k >= 0; k--) {
+      const f = this.keyFlights[k];
+      f.t += dt / 0.5;
+      if (f.t >= 1) {
+        this.keyFlights.splice(k, 1);
+        f.to.lockVis = false;
+        f.to.flash = 0.8;
+        f.to.squash = -0.4;
+        this._burst(f.to.x, f.to.y - f.to.h, D.COVER, 8);
+        this.sfx('unlock');
+      }
+    }
+
     for (const c of this.cars) this._updateCar(c, dt);
     for (const o of this.obstacles) o.wobble = Math.max(0, o.wobble - dt * 2.4);
+    for (const g of this.garages) g.wobble = Math.max(0, g.wobble - dt * 3);
 
     // Boarding: the front passenger hops once their vehicle has actually arrived.
     this.hopClock -= dt;
@@ -478,6 +580,17 @@ export class Game {
         car.vz = Math.max(car.vz, 0) + u * 0.9;
         this.landedTotal++;
         this._progress();
+        if (this.bayOpenVis) {
+          for (let b = 0; b < this.bayOpenVis.length; b++) {
+            if (this.bayOpenVis[b] || this.landedTotal < this.level.bayOpen[b]) continue;
+            this.bayOpenVis[b] = true;
+            const bx = L.bays[b].x, by = (L.bayY0 + L.bayY1) / 2;
+            this._burst(bx, by, D.PALETTE.y, 10);
+            for (let i = 0; i < 5; i++) this._puff(bx + (Math.random() - 0.5) * 0.6 * u, by + (Math.random() - 0.5) * 2 * u, 0.16 * u, 0.5);
+            this.sfx('bayopen');
+            this.emit('bayopen', { bay: b });
+          }
+        }
         this.sfx('seat', car.landed / car.cap);
         if (car.landed === car.cap) {
           car.state = 'leaving';
@@ -497,6 +610,8 @@ export class Game {
       const target = (i - this.queueHead) * L.spacing;
       if (p.d > target + 0.5) { p.d = Math.max(target, p.d - walk); p.idle = 0; p.moving = true; }
       else { p.d = target; p.idle += dt; p.moving = false; }
+      if (p.hidden && i - this.queueHead < REVEAL_AT) { p.hidden = false; p.sprite = null; p.pop = 1; }
+      if (p.pop > 0) p.pop = Math.max(0, p.pop - dt * 3.5);
       const q = queuePos(L, p.d);
       p.x = q.x; p.y = q.y;
     }
@@ -569,7 +684,27 @@ export class Game {
       }
     }
 
+    c.badgePop = Math.max(0, c.badgePop - dt * 3);
+    if (c.releaseT > 0) {
+      c.releaseT -= dt;
+      if (c.releaseT <= 0) {
+        c.clampVis = false;
+        c.flash = 0.8;
+        c.squash = -0.4;
+        this._burst(c.x, c.y - c.h, D.PALETTE.y, 8);
+        this.sfx('unlock');
+      }
+    }
     if (c.state === 'lot') {
+      if (c.spawnT < 1) {
+        // Rolling out of the garage.
+        c.spawnT = Math.min(1, c.spawnT + dt / 0.34);
+        const k = 1 - Math.pow(1 - c.spawnT, 3);
+        c.x = c.fromX + (c.homeX - c.fromX) * k;
+        c.y = c.fromY + (c.homeY - c.fromY) * k;
+        if (c.spawnT >= 1) c.squash = 0.4;
+        return;
+      }
       if (c.bump) {
         c.bump.t += dt / 0.34;
         const t = c.bump.t;
@@ -594,7 +729,7 @@ export class Game {
       let limit = c.path.total;
       let holding = false;
       if (this.bayBusy[c.bay] !== c.id) {
-        if (this.bayBusy[c.bay] === null && this.bayQueue[c.bay][0] === c.id) this.bayBusy[c.bay] = c.id;
+        if (this.bayBusy[c.bay] === null && this.bayQueue[c.bay][0] === c.id && (!this.bayOpenVis || this.bayOpenVis[c.bay])) this.bayBusy[c.bay] = c.id;
         else { limit = c.holdS; holding = true; }
       }
       const remaining = Math.max(0, limit - c.s);
@@ -823,6 +958,52 @@ export class Game {
     return c.sprite;
   }
 
+  _hiddenSprite() {
+    const fake = { pal: D.COVER, look: D.HIDDEN_LOOK };
+    const r = this.L.personR, dpr = this.dpr;
+    const ox = r * 1.5, oy = r * 3.2;
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(ox * 2 * dpr);
+    cv.height = Math.ceil((oy + r * 0.6) * dpr);
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    D.drawPerson(g, ox, oy, r, { ...fake, noShadow: true, hidden: true });
+    this.hiddenSprite = { canvas: cv, ox, oy, w: cv.width / dpr, h: cv.height / dpr };
+    return this.hiddenSprite;
+  }
+
+  /** A coned-off bay, with how many more passengers must board before it opens. */
+  _drawClosedBay(ctx, b, bx, bw) {
+    const L = this.L, u = L.u;
+    const x = bx - bw / 2 + 0.07 * u, y = L.bayY0 + 0.1 * u, w = bw - 0.14 * u, h = L.bayD * u - 0.2 * u;
+    ctx.save();
+    D.rr(ctx, x, y, w, h, 0.16 * u);
+    ctx.fillStyle = 'rgba(20,24,40,0.45)';
+    ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255,205,40,0.55)';
+    ctx.lineWidth = 0.13 * u;
+    ctx.beginPath();
+    for (let d = -h; d < w + h; d += 0.42 * u) { ctx.moveTo(x + d, y + h); ctx.lineTo(x + d + h, y); }
+    ctx.stroke();
+    ctx.restore();
+    D.drawCone(ctx, bx, L.bayY0 + 0.55 * u, u * 0.8);
+    D.drawBarrier(ctx, bx, L.bayY1 - 0.32 * u, u * 0.95);
+    const left = Math.max(0, this.level.bayOpen[b] - this.landedTotal);
+    const cy = (L.bayY0 + L.bayY1) / 2;
+    ctx.fillStyle = '#ffffff';
+    D.rr(ctx, bx - 0.4 * u, cy - 0.4 * u, 0.8 * u, 0.8 * u, 0.2 * u);
+    ctx.fill();
+    ctx.fillStyle = '#1f2547';
+    ctx.font = `700 ${(left > 99 ? 0.34 : 0.42) * u}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(left), bx, cy - 0.06 * u);
+    // tiny passenger pictogram under the number
+    ctx.beginPath(); ctx.arc(bx, cy + 0.19 * u, 0.055 * u, 0, 6.2832); ctx.fill();
+    ctx.beginPath(); ctx.arc(bx, cy + 0.33 * u, 0.1 * u, Math.PI, 0); ctx.fill();
+  }
+
   _personSprite(p) {
     const r = this.L.personR, dpr = this.dpr;
     const ox = r * 1.5, oy = r * 3.2;
@@ -864,15 +1045,16 @@ export class Game {
       else if (head !== undefined && this.cars[head].state === 'exiting') {
         ctx.globalAlpha = 0.3 + 0.15 * Math.sin(time * 9);
         fill = this.cars[head].pal.base;
-      } else if (freeBays === 1 && this.sim.bays[b] === -1 && this.sim.status === 'playing' && !this.attract) {
+      } else if (freeBays === 1 && this.sim.bays[b] === -1 && this.sim.bayIsOpen(b) && this.sim.status === 'playing' && !this.attract) {
         fill = `rgba(255,170,40,${0.2 + 0.16 * Math.sin(time * 6)})`;
       }
       if (fill) {
         ctx.fillStyle = fill;
-        D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, M.bayD * u - 0.2 * u, 0.16 * u);
+        D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, L.bayD * u - 0.2 * u, 0.16 * u);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
+      if (this.bayOpenVis && !this.bayOpenVis[b]) this._drawClosedBay(ctx, b, bx, bw);
     }
 
     // --- queue ---
@@ -890,8 +1072,13 @@ export class Game {
         else if (p.idle > 0.6) air = Math.abs(Math.sin((p.idle - 0.6) * 5.5)) * 0.1 * u;
       } else if (failing && i < this.queueHead + 5) mood = 'cross';
       const breathe = 1 + 0.03 * Math.sin(time * 2.4 + p.look.phase * 6.28);
-      if (mood || i === this.queueHead) {
-        D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: i === this.queueHead ? 1.1 : 1, squash: breathe });
+      if (p.hidden && !mood) {
+        const sp = this.hiddenSprite || this._hiddenSprite();
+        ctx.fillStyle = 'rgba(10,14,30,0.24)';
+        ctx.beginPath(); ctx.ellipse(px, p.y + pr * 0.28, pr, pr * 0.42, 0, 0, 6.2832); ctx.fill();
+        ctx.drawImage(sp.canvas, px - sp.ox, p.y - air - sp.oy * breathe, sp.w, sp.h * breathe);
+      } else if (mood || i === this.queueHead || p.pop > 0) {
+        D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: (i === this.queueHead ? 1.1 : 1) * (1 + 0.35 * p.pop), squash: breathe });
       } else {
         const sp = p.sprite || this._personSprite(p);
         ctx.fillStyle = 'rgba(10,14,30,0.24)';
@@ -916,7 +1103,8 @@ export class Game {
     const list = this._list || (this._list = []);
     list.length = 0;
     for (const o of this.obstacles) list.push(o);
-    for (const c of this.cars) if (c.state !== 'gone') list.push(c);
+    for (const g of this.garages) list.push(g);
+    for (const c of this.cars) if (c.state !== 'gone' && c.state !== 'parked') list.push(c);
     list.sort((a, b) => (a.py ?? a.y) - (b.py ?? b.y));
     for (const it of list) {
       if (it.py !== undefined) {
@@ -926,14 +1114,18 @@ export class Game {
         ctx.save();
         ctx.translate(it.px + wob, it.py + 0.12 * u);
         ctx.scale(s, s);
-        if (it.kind === 0) D.drawCone(ctx, 0, 0, u);
+        if (it.kind === 'garage') {
+          const stock = [];
+          for (const id of it.ids) if (this.cars[id].state === 'parked') stock.push(this.cars[id].pal);
+          D.drawGarage(ctx, 0, -0.06 * u, u, DIR_ANG[it.dir], stock);
+        } else if (it.kind === 0) D.drawCone(ctx, 0, 0, u);
         else if (it.kind === 1) D.drawPlanter(ctx, 0, 0, u, Math.sin(time * 1.4 + it.i) * 0.012 * u);
         else D.drawBarrier(ctx, 0, 0, u);
         ctx.restore();
         continue;
       }
       const c = it;
-      if ((c.state === 'lot' || c.state === 'docked') && c.intro >= 1 && !c.squash && !c.flash && !c.wobble && !c.elev && !c.popping
+      if ((c.state === 'lot' || c.state === 'docked') && c.intro >= 1 && c.spawnT >= 1 && !c.squash && !c.flash && !c.wobble && !c.elev && !c.popping
         && (c.state === 'docked' || Math.abs(c.arrow - c.arrowTarget) < 0.04)) {
         const sp = this._carSprite(c, c.state === 'docked' || c.arrowTarget > 0.5);
         ctx.drawImage(sp.canvas, Math.round((c.x - sp.ox) * dpr) / dpr, Math.round((c.y - sp.oy) * dpr) / dpr, sp.w, sp.h);
@@ -942,6 +1134,7 @@ export class Game {
       let sx = 1 - c.squash * 0.12, sy = 1 + c.squash * 0.1;
       let scale = 1;
       if (c.intro < 1) scale = easeOutBack(clamp(c.intro * (1 + this.cars.length * 0.035) - c.id * 0.035, 0, 1));
+      else if (c.spawnT < 1) scale = 0.5 + 0.5 * c.spawnT;
       if (scale <= 0.01) continue;
       let ang = c.ang;
       if (c.wobble > 0) ang += Math.sin(c.wobble * 30) * c.wobble * 0.07;
@@ -951,6 +1144,20 @@ export class Game {
       v.sx = sx; v.sy = sy; v.elev = c.elev; v.seats = c.seats; v.cover = c.cover; v.flash = c.flash;
       v.arrow = c.state === 'lot' ? c.arrow : 1;
       D.drawVehicle(ctx, v);
+    }
+
+    // --- clamps, padlocks and keys, floating above their vehicles ---
+    for (const c of this.cars) {
+      if (c.state !== 'lot' || c.intro < 1 || c.spawnT < 1) continue;
+      const pop = 1 + 0.3 * c.badgePop;
+      if (c.clampVis) D.drawBadge(ctx, c.x, c.y - c.h, 0.27 * u, 'clamp', Math.max(1, c.clamp - this.sim.moves), pop);
+      else if (c.lockVis) D.drawBadge(ctx, c.x, c.y - c.h, 0.25 * u, 'lock', c.lock, pop);
+      else if (c.key >= 0) D.drawBadge(ctx, c.x, c.y - c.h, 0.25 * u, 'key', c.key, 1 + 0.06 * Math.sin(time * 4 + c.id));
+    }
+    for (const f of this.keyFlights) {
+      const e = easeInOut(f.t);
+      const tx = f.to.x, ty = f.to.y - f.to.h;
+      D.drawBadge(ctx, f.x0 + (tx - f.x0) * e, f.y0 + (ty - f.y0) * e - Math.sin(Math.PI * f.t) * 1.2 * u, 0.25 * u, 'key', f.tag, 1 + 0.4 * Math.sin(Math.PI * f.t));
     }
 
     // --- greenery ---

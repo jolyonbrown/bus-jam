@@ -14,10 +14,17 @@ nothing to board, you are jammed.
 
 ## What's in it
 
-- 12 levels of rising difficulty, every one verified solvable: from a 4×4 corner plot with three
-  cars to a 10×12 car park with 46 vehicles and 176 passengers
-- Cars (4 seats), buses (6 seats) and bubble cars (2 seats), roadworks, and mystery vehicles that
-  hide their colour until their way out is clear
+- 32 levels of rising difficulty, every one verified solvable: from a 4×4 corner plot with three
+  cars to a 10×13 car park with 57 vehicles and 234 passengers
+- Cars (4 seats), buses (6), bubble cars (2) and coaches (8)
+- A new idea every few levels, then all of them at once:
+  - roadworks that never move
+  - mystery vehicles that hide their colour until their way out is clear
+  - wheel clamps that only come off after a number of vehicles have left
+  - mystery passengers who hide their colour until they near the front of the queue
+  - padlocked vehicles that wait for the vehicle carrying their key
+  - closed bays that open once enough passengers have boarded
+  - multi-storey garages that roll their vehicles out one at a time, in a fixed order
 - Three-star ratings: win first time, without a hint, for all three
 - A hint button backed by a real solver. It will also tell you when a position can no longer be won
 - Four seasons of scenery, with petals, butterflies, falling leaves and snow
@@ -38,18 +45,19 @@ python3 -m http.server 8080   # then open http://localhost:8080
 
 | Path | What it does |
 | --- | --- |
-| `js/sim.js` | The rules: who can move, who boards what, win/lose, plus the solver |
+| `js/sim.js` | The rules: who can move, who boards what, clamps, locks, garages, win/lose, plus the solver |
 | `js/game.js` | Animation, input and rendering of the board |
 | `js/scene.js` | Layout maths, seasonal themes and the static scenery |
 | `js/draw.js` | Vector art for vehicles, passengers and props |
 | `js/audio.js` | Web Audio sound effects and music |
 | `js/main.js` | Menus, HUD, tutorial tips, saved progress |
-| `js/levels.js` | The 12 levels (generated) |
+| `js/levels.js` | The 32 levels (generated) |
 | `tools/gen.mjs` | Level generator: builds layouts, writes queues, grades difficulty with bots |
 | `tools/e2e.cjs` | Browser test that plays every level to the win screen |
 
-Regenerate the levels with `node tools/gen.mjs write`, and check everything still plays through
-with `node tools/e2e.cjs` (needs Playwright).
+Regenerate the levels with `node tools/gen.mjs write` (this rebuilds levels 13 onwards and leaves
+the first twelve as they are; add `--all` to rebuild those too), and check everything still plays
+through with `node tools/e2e.cjs` (needs Playwright).
 
 ## Publishing
 

@@ -1,6 +1,7 @@
 // Layout maths and the static scenery (grass, roads, bays, pavement) for a level.
 
 import * as D from './draw.js';
+import { garageLane } from './sim.js';
 
 // All in cell units.
 export const M = {
@@ -58,20 +59,25 @@ export function computeLayout(level, vw, vh, topPad, bottomPad) {
   const W = level.w, H = level.h, B = level.bays;
   const ringW = Math.max(W + 2 * M.side, B * M.bayW + 0.7);
   const totalW = ringW + 2 * M.marginX;
-  const totalH = M.pave + M.street + M.bayD + M.top + H + M.bottom + M.marginB;
+  // Bays are a little deeper than the longest vehicle in the level (coaches need the room).
+  let longest = 0;
+  for (const v of level.vehicles) longest = Math.max(longest, v.len);
+  for (const g of level.garages || []) for (const st of g.stock) longest = Math.max(longest, st.len);
+  const bayD = longest >= 4 ? M.bayD + 1 : M.bayD;
+  const totalH = M.pave + M.street + bayD + M.top + H + M.bottom + M.marginB;
   const availH = vh - topPad - bottomPad;
   // Capped so that the small early lots are not drawn enormous next to the big late ones.
   const u = Math.max(12, Math.min(vw / totalW, availH / totalH, 46));
   const cx = vw / 2;
   const y0 = topPad + Math.max(0, (availH - totalH * u) * 0.4);
-  const L = { u, vw, vh, W, H, B, cx };
+  const L = { u, vw, vh, W, H, B, cx, bayD };
   L.paveY0 = y0;
   L.paveY1 = y0 + M.pave * u;
   L.streetY0 = L.paveY1;
   L.streetY1 = L.streetY0 + M.street * u;
   L.yS = (L.streetY0 + L.streetY1) / 2;
   L.bayY0 = L.streetY1;
-  L.bayY1 = L.bayY0 + M.bayD * u;
+  L.bayY1 = L.bayY0 + bayD * u;
   L.lotY = L.bayY1 + M.top * u;
   L.lotX = cx - (W * u) / 2;
   L.lotX1 = L.lotX + W * u;
@@ -278,7 +284,7 @@ export function paintScenery(ctx, L, level, seed, theme) {
   for (let i = 0; i < L.B; i++) {
     const bx = L.bays[i].x;
     ctx.fillStyle = 'rgba(22,26,44,0.2)';
-    D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, M.bayD * u - 0.2 * u, 0.16 * u);
+    D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, L.bayD * u - 0.2 * u, 0.16 * u);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.6)';
     ctx.lineWidth = 0.045 * u;
@@ -319,6 +325,34 @@ export function paintScenery(ctx, L, level, seed, theme) {
       D.rr(ctx, L.lotX + x * u + 0.05 * u, L.lotY + y * u + 0.05 * u, 0.9 * u, 0.9 * u, 0.14 * u);
       ctx.fill();
     }
+  }
+
+  // "Keep clear" boxes in front of each garage door.
+  for (const g of level.garages || []) {
+    const lane = garageLane(g, L.W, L.H);
+    if (!lane.length) continue;
+    const x0 = Math.min(...lane.map((c) => c[0])), x1 = Math.max(...lane.map((c) => c[0]));
+    const y0 = Math.min(...lane.map((c) => c[1])), y1 = Math.max(...lane.map((c) => c[1]));
+    const bx = L.lotX + x0 * u + 0.07 * u, by = L.lotY + y0 * u + 0.07 * u;
+    const bw2 = (x1 - x0 + 1) * u - 0.14 * u, bh = (y1 - y0 + 1) * u - 0.14 * u;
+    ctx.save();
+    D.rr(ctx, bx, by, bw2, bh, 0.12 * u);
+    ctx.fillStyle = 'rgba(255,205,40,0.1)';
+    ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255,205,40,0.5)';
+    ctx.lineWidth = Math.max(1, 0.035 * u);
+    ctx.beginPath();
+    for (let d = -bh; d < bw2 + bh; d += 0.3 * u) {
+      ctx.moveTo(bx + d, by); ctx.lineTo(bx + d + bh, by + bh);
+      ctx.moveTo(bx + d + bh, by); ctx.lineTo(bx + d, by + bh);
+    }
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,205,40,0.75)';
+    ctx.lineWidth = Math.max(1, 0.05 * u);
+    D.rr(ctx, bx, by, bw2, bh, 0.12 * u);
+    ctx.stroke();
   }
 
   // --- hedge and street furniture behind the queue ---

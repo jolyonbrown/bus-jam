@@ -21,6 +21,9 @@ try {
 const LEVEL_SET = 2;
 const migrated = save.set !== LEVEL_SET && (save.stars || []).some((n) => n > 0);
 if (save.set !== LEVEL_SET) { save.stars = []; save.set = LEVEL_SET; }
+// Finishing what used to be the last level must open the levels added since.
+for (let i = 0; i < LEVELS.length - 1; i++) if ((save.stars[i] || 0) > 0) save.unlocked = Math.max(save.unlocked, i + 2);
+save.unlocked = Math.min(save.unlocked, LEVELS.length);
 if (params.has('unlock')) save.unlocked = LEVELS.length;
 function persist() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* storage unavailable */ }
@@ -34,6 +37,12 @@ const INTROS = {
   3: { key: 'bubble', tag: 'New vehicle', title: 'Bubble cars', text: 'Tiny two-seaters. Handy for clearing a path, but they hog a whole bay.', art: 'bubble' },
   4: { key: 'cones', tag: 'New hazard', title: 'Roadworks', text: 'Cones, planters and barriers never move. Find another way round.', art: 'cones' },
   7: { key: 'mystery', tag: 'New twist', title: 'Under wraps', text: 'A covered vehicle keeps its colour secret until its way out is clear.', art: 'mystery' },
+  12: { key: 'coach', tag: 'New vehicle', title: 'Coaches', text: 'Four spaces long with eight seats. Slow to fill, and a devil to dig out.', art: 'coach' },
+  14: { key: 'clamp', tag: 'New hazard', title: 'Wheel clamps', text: 'A clamped vehicle is stuck until its number reaches zero. The number drops each time any vehicle leaves the car park.', art: 'clamp' },
+  17: { key: 'hidden', tag: 'New twist', title: 'Mystery passengers', text: 'Some of the queue keep their colour to themselves until they are nearly at the front.', art: 'hidden' },
+  20: { key: 'lock', tag: 'New hazard', title: 'Lock & key', text: 'A padlocked vehicle cannot move until the vehicle carrying the matching key has driven out.', art: 'lock' },
+  23: { key: 'repairs', tag: 'New hazard', title: 'Bay closed', text: 'Some bays start coned off. Each one opens when the number on it has counted down, one passenger boarded at a time.', art: 'repairs' },
+  26: { key: 'garage', tag: 'New twist', title: 'Multi-storey', text: 'The garage rolls its vehicles out one at a time, in the order shown on its roof. The big dot is next.', art: 'garage' },
 };
 const FAIL_TIPS = [
   'Read the queue from the front: the next few colours tell you which vehicles to free.',
@@ -41,6 +50,7 @@ const FAIL_TIPS = [
   'Sometimes you must dig a blocker out early. Check its passengers are not too far back in the queue.',
   'Stuck? The lightbulb shows a safe move, at the cost of a star.',
   'Small vehicles fill fast and free their bay quickly. Big ones sit there for a while.',
+  'A vehicle nobody is waiting for still costs a bay. Count your free bays before you dig.',
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -156,7 +166,8 @@ function showLevels() {
     const b = document.createElement('button');
     const locked = i + 1 > save.unlocked;
     b.className = 'tile' + (locked ? ' locked' : '') + (!locked && !stars && i + 1 === save.unlocked ? ' next' : '');
-    b.style.animationDelay = `${i * 28}ms`;
+    b.style.animationDelay = `${i * 14}ms`;
+    b.title = lv.name;
     if (locked) {
       b.innerHTML = `${LOCK}<span class="num">${i + 1}</span>`;
       b.disabled = true;
@@ -214,8 +225,17 @@ function tutorialPoint() {
   if (id !== undefined) game.showPointer(id);
 }
 
-function onEvent(type) {
+function onEvent(type, data) {
   if (mode !== 'play') return;
+  if (type === 'held') {
+    if (data.kind === 'clamp') toast(`<b>Clamped!</b> ${data.left} more ${data.left === 1 ? 'vehicle has' : 'vehicles have'} to leave before it is released.`, 3600);
+    else toast('<b>Padlocked!</b> Send out the vehicle carrying the matching key first.', 3600);
+  }
+  if (type === 'bayopen' && !save.seen.bayopen) {
+    save.seen.bayopen = true;
+    persist();
+    toast('<b>Bay open!</b> One more space to work with.', 3000);
+  }
   if (type === 'blocked' && !save.seen.blocked) {
     save.seen.blocked = true;
     persist();
@@ -348,6 +368,49 @@ function drawIntroArt(kind) {
     D.drawCone(ctx, 105, 160, u * 1.3);
     D.drawPlanter(ctx, 220, 170, u * 1.3, 0);
     D.drawBarrier(ctx, 340, 165, u * 1.3);
+  } else if (kind === 'coach') {
+    D.drawVehicle(ctx, { len: 4, pal: D.PALETTE.p, x: 220, y: 150, ang: 0, u, seats: [look(1), look(2), look(3), look(4), look(5)], arrow: 1 });
+  } else if (kind === 'clamp') {
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.o, x: 220, y: 158, ang: 0, u: u * 1.5, seats: [], arrow: 0.15 });
+    D.drawBadge(ctx, 206, 118, u * 0.44, 'clamp', 3);
+  } else if (kind === 'hidden') {
+    for (let i = 0; i < 6; i++) {
+      const shown = i >= 4;
+      D.drawPerson(ctx, 78 + i * 57, 185, 24, shown ? { pal: [D.PALETTE.g, D.PALETTE.r][i - 4], look: D.makeLook(30 + i), mood: 'happy' } : { pal: D.COVER, look: D.HIDDEN_LOOK, hidden: true });
+    }
+  } else if (kind === 'lock') {
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.b, x: 125, y: 158, ang: 0, u: u * 1.15, seats: [], arrow: 1 });
+    D.drawBadge(ctx, 113, 128, u * 0.34, 'key', 0);
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 320, y: 158, ang: 0, u: u * 1.15, seats: [], arrow: 0.15 });
+    D.drawBadge(ctx, 308, 128, u * 0.34, 'lock', 0);
+  } else if (kind === 'repairs') {
+    const bw = 110, bx = 220, by = 40, bh = 180;
+    ctx.save();
+    D.rr(ctx, bx - bw / 2, by, bw, bh, 18);
+    ctx.fillStyle = 'rgba(20,24,40,0.45)';
+    ctx.fill();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255,205,40,0.6)';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    for (let d = -bh; d < bw + bh; d += 44) { ctx.moveTo(bx - bw / 2 + d, by + bh); ctx.lineTo(bx - bw / 2 + d + bh, by); }
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 5;
+    D.rr(ctx, bx - bw / 2, by, bw, bh, 18); ctx.stroke();
+    D.drawCone(ctx, bx, 96, u);
+    D.drawBarrier(ctx, bx, 200, u * 1.1);
+    ctx.fillStyle = '#ffffff';
+    D.rr(ctx, bx - 38, 108, 76, 60, 16); ctx.fill();
+    ctx.fillStyle = '#1f2547';
+    ctx.font = '700 40px Fredoka, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('12', bx, 140);
+  } else if (kind === 'garage') {
+    D.drawGarage(ctx, 120, 170, u * 1.6, 0, [D.PALETTE.g, D.PALETTE.o, D.PALETTE.b, D.PALETTE.r]);
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.y, x: 315, y: 160, ang: 0, u: u * 1.05, seats: [], arrow: 1 });
   } else {
     D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 135, y: 150, ang: 0, u, seats: [], cover: true });
     D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.b, x: 335, y: 150, ang: Math.PI, u: u * 1.1, seats: [], cover: true });
@@ -393,7 +456,8 @@ $('btn-hint').addEventListener('click', () => {
   audio.play('click');
   const id = game.hint();
   if (id >= 0) {
-    if (!hintUsed) toast('Try this one. <b>Hints cost a star</b>, so use them wisely!', 3800);
+    if (!game.hintSure) toast('This is a tangle! My <b>best guess</b> is this one.', 3800);
+    else if (!hintUsed) toast('Try this one. <b>Hints cost a star</b>, so use them wisely!', 3800);
     hintUsed = true;
     $('btn-hint').classList.add('used');
   } else if (id === -1) {

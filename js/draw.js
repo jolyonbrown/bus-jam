@@ -32,6 +32,8 @@ export const PALETTE = {
   c: makePal('#2fd0e6', 'Cyan'),
 };
 export const COVER = makePal('#aeb6c4', 'Mystery');
+/** How a passenger looks while their colour is still hidden. */
+export const HIDDEN_LOOK = { skin: '#d5dae3', hair: '#8d95a6', style: 0, phase: 0 };
 
 const GLASS = '#26344d';
 const GLASS_LIGHT = '#5f83b3';
@@ -68,6 +70,14 @@ const GEO = {
     glass: [-1.35, 1.32, 0.325, 0.1], roof: [-1.29, 1.08, 0.295, 0.09],
     pips: [[0.36, -0.14], [0.36, 0.14], [-0.2, -0.14], [-0.2, 0.14], [-0.76, -0.14], [-0.76, 0.14]], pipR: 0.108,
     arrow: [0.83, 0.1], wheels: [-0.85, 0.92], wheelLen: 0.34,
+  },
+  4: {
+    L: 3.8, W: 0.74, r: 0.15, body: 6, cab: 7, stripe: 4,
+    glass: [-1.85, 1.82, 0.335, 0.1], roof: [-1.79, 1.56, 0.305, 0.09],
+    pips: [[0.82, -0.145], [0.82, 0.145], [0.26, -0.145], [0.26, 0.145], [-0.3, -0.145], [-0.3, 0.145], [-0.86, -0.145], [-0.86, 0.145]], pipR: 0.108,
+    arrow: [1.29, 0.1], wheels: [-1.4, -1.02, 1.38], wheelLen: 0.34,
+    // Luggage pod on the back of the roof marks it out as a coach rather than a long bus.
+    pod: [-1.68, -1.22],
   },
 };
 
@@ -232,7 +242,17 @@ export function drawVehicle(ctx, v) {
             ctx.beginPath(); ctx.arc(px, py, g.pipR * 0.55, 0, 6.2832); ctx.fill();
           }
         }
-        if (v.len === 3) chevron(ctx, g.arrow[0], g.arrow[1], 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
+        if (g.pod) {
+          ctx.fillStyle = pal.lighter;
+          rr(ctx, g.pod[0], -rhw + 0.07, g.pod[1] - g.pod[0], rhw * 2 - 0.14, 0.07);
+          ctx.fill();
+          ctx.strokeStyle = pal.side;
+          ctx.lineWidth = 0.022;
+          ctx.beginPath();
+          ctx.moveTo((g.pod[0] + g.pod[1]) / 2, -rhw + 0.11); ctx.lineTo((g.pod[0] + g.pod[1]) / 2, rhw - 0.11);
+          ctx.stroke();
+        }
+        if (v.len >= 3) chevron(ctx, g.arrow[0], g.arrow[1], 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
       }
     }
     ctx.restore();
@@ -324,6 +344,16 @@ export function drawPerson(ctx, x, y, r, o) {
     ctx.closePath();
     ctx.fill();
     if (st === 2) { ctx.beginPath(); ctx.arc(0, hy - hr * 1.08, hr * 0.4, 0, 6.2832); ctx.fill(); }
+  }
+  if (o.hidden) {
+    // Colour under wraps: just a question mark where the face would be.
+    ctx.fillStyle = '#4c566b';
+    ctx.font = `700 ${hr * 1.5}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('?', 0, hy + hr * 0.12);
+    ctx.restore();
+    return;
   }
   // Face
   const ey = hy + hr * 0.3;
@@ -498,6 +528,126 @@ export function drawBench(ctx, x, y, u) {
     ctx.fillStyle = k === 5 ? '#b57e4a' : '#7c5230';
     rr(ctx, x - u * 0.45, y - u * 0.3 - k * u * 0.03, u * 0.9, u * 0.07, u * 0.03); ctx.fill();
   }
+}
+
+/**
+ * A little multi-storey that rolls vehicles out one at a time. `stock` lists the palettes still
+ * inside, next one first; `ang` is the way its door faces.
+ */
+export function drawGarage(ctx, x, y, u, ang, stock) {
+  const s = 0.43 * u;
+  ctx.fillStyle = 'rgba(10,14,30,0.26)';
+  rr(ctx, x - s + u * 0.05, y - s + u * 0.1, s * 2, s * 2, u * 0.08); ctx.fill();
+  const n = 11;
+  for (let k = 0; k <= n; k++) {
+    const yy = y - k * u * 0.034;
+    // Alternating floors with dark open decks between them.
+    ctx.fillStyle = k === n ? '#e8ebf2' : (k % 4 === 2 || k % 4 === 3) ? '#3a4152' : '#c3c9d6';
+    rr(ctx, x - s, yy - s, s * 2, s * 2, u * 0.08); ctx.fill();
+  }
+  const top = y - n * u * 0.034;
+  ctx.fillStyle = '#2b4fd6';
+  rr(ctx, x - s * 0.82, top - s * 0.82, s * 1.64, s * 1.64, u * 0.06); ctx.fill();
+  // Door arrow
+  ctx.save();
+  ctx.translate(x, top);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(s * 0.76, 0); ctx.lineTo(s * 0.42, -s * 0.3); ctx.lineTo(s * 0.42, s * 0.3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  // What is still inside: next out is the big dot.
+  if (stock.length) {
+    // Dots run across the roof, nudged away from the door so the arrow stays visible.
+    const horizDoor = Math.abs(Math.cos(ang)) > 0.5;
+    const ox = x - Math.cos(ang) * s * 0.2, oy = top - Math.sin(ang) * s * 0.2;
+    const show = stock.slice(0, 3);
+    const gap = s * 0.42;
+    show.forEach((pal, i) => {
+      const r = i === 0 ? s * 0.23 : s * 0.15;
+      const t = (i - (show.length - 1) / 2) * gap;
+      // Vertical doors get a row, horizontal doors a column, so the arrow is never covered.
+      const px = horizDoor ? ox : ox + t, py = horizDoor ? oy + t : oy;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(px, py, r + u * 0.025, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = pal.base;
+      ctx.beginPath(); ctx.arc(px, py, r, 0, 6.2832); ctx.fill();
+    });
+    if (stock.length > 3) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 ${s * 0.42}px Fredoka, system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('+', x - Math.cos(ang) * s * 0.62, top - Math.sin(ang) * s * 0.62 + s * 0.02);
+    }
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = `700 ${s * 0.9}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('P', x - s * 0.12, top + s * 0.05);
+  }
+}
+
+// Padlock-and-key pairs are told apart by the colour of their tag.
+export const TAGS = [
+  { bg: '#ffffff', fg: '#1f2547' },
+  { bg: '#1f2547', fg: '#ffffff' },
+  { bg: '#ff5fa8', fg: '#ffffff' },
+];
+
+/**
+ * A marker floating over a vehicle. kind: 'clamp' (with the number of departures still needed),
+ * 'lock' or 'key' (with a tag index).
+ */
+export function drawBadge(ctx, x, y, r, kind, value, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = 'rgba(10,14,30,0.3)';
+  ctx.beginPath(); ctx.arc(r * 0.08, r * 0.16, r * 1.02, 0, 6.2832); ctx.fill();
+  if (kind === 'clamp') {
+    // Yellow warning triangle with the countdown inside.
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = r * 0.52;
+    ctx.strokeStyle = '#2a2233';
+    ctx.fillStyle = '#ffd21f';
+    const tri = () => { ctx.beginPath(); ctx.moveTo(0, -r * 0.82); ctx.lineTo(r * 0.86, r * 0.62); ctx.lineTo(-r * 0.86, r * 0.62); ctx.closePath(); };
+    tri(); ctx.stroke();
+    ctx.strokeStyle = '#ffd21f';
+    ctx.lineWidth = r * 0.3;
+    tri(); ctx.stroke(); ctx.fill();
+    ctx.fillStyle = '#2a2233';
+    ctx.font = `700 ${r * (value > 9 ? 0.9 : 1.08)}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(value), 0, r * 0.18);
+  } else {
+    const tag = TAGS[value % TAGS.length];
+    ctx.fillStyle = '#2a2233';
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.02, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = tag.bg;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.86, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = tag.fg;
+    ctx.strokeStyle = tag.fg;
+    ctx.lineCap = 'round';
+    if (kind === 'lock') {
+      ctx.lineWidth = r * 0.18;
+      ctx.beginPath(); ctx.arc(0, -r * 0.14, r * 0.26, Math.PI, 0); ctx.stroke();
+      rr(ctx, -r * 0.42, -r * 0.14, r * 0.84, r * 0.62, r * 0.12); ctx.fill();
+      ctx.fillStyle = tag.bg;
+      ctx.beginPath(); ctx.arc(0, r * 0.14, r * 0.1, 0, 6.2832); ctx.fill();
+    } else {
+      ctx.rotate(-0.6);
+      ctx.lineWidth = r * 0.17;
+      ctx.beginPath(); ctx.arc(-r * 0.3, 0, r * 0.22, 0, 6.2832); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-r * 0.08, 0); ctx.lineTo(r * 0.56, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(r * 0.34, 0); ctx.lineTo(r * 0.34, r * 0.24); ctx.moveTo(r * 0.54, 0); ctx.lineTo(r * 0.54, r * 0.2); ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 /** Four-point sparkle. */

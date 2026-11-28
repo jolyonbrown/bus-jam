@@ -136,6 +136,20 @@ export function play(name, a = 0) {
       tone(b, 1318.5, 0.3, { type: 'triangle', vol: 0.09, when: 0.08 });
       tone(b, 1760, 0.3, { type: 'triangle', vol: 0.07, when: 0.16 });
       break;
+    case 'unlock':
+      noise(b, 0.05, { vol: 0.14, type: 'highpass', from: 3000 });
+      tone(b, 880, 0.08, { type: 'square', vol: 0.05, curve: 'flat' });
+      tone(b, 1174.7, 0.22, { type: 'triangle', vol: 0.1, when: 0.07 });
+      tone(b, 1568, 0.3, { type: 'triangle', vol: 0.08, when: 0.14 });
+      break;
+    case 'spawn':
+      noise(b, 0.22, { vol: 0.09, type: 'bandpass', from: 400, to: 1600, q: 1.2 });
+      tone(b, 196, 0.16, { type: 'triangle', vol: 0.1, to: 330 });
+      break;
+    case 'bayopen':
+      [79, 84, 88].forEach((n, i) => tone(b, midi(n), 0.3, { type: 'triangle', vol: 0.11, when: i * 0.07 }));
+      noise(b, 0.2, { vol: 0.06, type: 'highpass', from: 2500, when: 0.02 });
+      break;
     case 'nope':
       tone(b, 160, 0.1, { type: 'square', vol: 0.06, curve: 'flat' });
       tone(b, 130, 0.14, { type: 'square', vol: 0.06, curve: 'flat', when: 0.12 });
