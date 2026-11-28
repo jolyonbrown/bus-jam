@@ -143,8 +143,9 @@ minute or so later. There is no separate publishing branch and nothing to build.
 the files the game needs. `itch/` has the cover image, screenshots, page text and the settings
 that suit the game; see [`itch/README.md`](itch/README.md).
 
-Once the repository has been given an itch.io target and API key (also described there), the
-workflow in `.github/workflows/itch.yml` pushes every change on `main` to itch.io as well.
+Once the repository has been given an itch.io API key (also described there), the workflow in
+`.github/workflows/itch.yml` pushes every change on `main` to
+https://jolyonbrown.itch.io/mind-the-jam as well.
 
 ## Credits
 

@@ -12,7 +12,7 @@ suit the game. The upload itself is built by `python3 tools/package.py`, which w
    | Field | Value |
    | --- | --- |
    | Title | Mind the Jam! |
-   | Project URL | `mind-the-jam` (or whatever is free) |
+   | Project URL | `mind-the-jam`, which makes the page https://jolyonbrown.itch.io/mind-the-jam |
    | Short description | Untangle the car park and fill every seat. A cosy colour-matching traffic jam puzzle. |
    | Classification | Games |
    | Kind of project | **HTML** |
@@ -34,18 +34,20 @@ suit the game. The upload itself is built by `python3 tools/package.py`, which w
 
 ## Keeping it up to date
 
-The repository can push every new version to itch.io by itself (see
-`.github/workflows/itch.yml`). To switch that on, in GitHub go to **Settings → Secrets and
-variables → Actions** and add:
+The repository pushes every new version to itch.io by itself (see `.github/workflows/itch.yml`).
+It is set up for `jolyonbrown/mind-the-jam` and needs one thing to switch it on: in GitHub go to
+**Settings → Secrets and variables → Actions → New repository secret** and add
 
-- under **Variables**, `ITCH_TARGET` = your itch.io username and the project URL, for example
-  `alice/mind-the-jam`
-- under **Secrets**, `BUTLER_API_KEY` = an API key from itch.io (**Settings → API keys**)
+- `BUTLER_API_KEY` = an API key from itch.io (**Settings → API keys**)
 
 From then on every change to `main` appears on itch.io a minute or two later, as a file on a
 channel called `html5`. The first time that file appears, open **Edit game** on itch.io, tick
 **This file will be played in the browser** on it, and delete the zip you uploaded by hand so
 there is only one copy.
+
+Create the itch.io page before adding the secret: the uploader can add files to a page but cannot
+create one. If you gave the page a different URL, add a repository **variable** called
+`ITCH_TARGET` with `jolyonbrown/that-name` and the workflow will use it.
 
 ## Description
 

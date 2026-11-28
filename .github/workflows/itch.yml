@@ -1,10 +1,13 @@
 # Sends each new version of the game to itch.io, so the itch page never falls behind the site.
 #
-# It does nothing until the repository is told where to publish. In GitHub, under
-# Settings > Secrets and variables > Actions, add:
-#   - a variable  ITCH_TARGET     your itch.io username and the game's URL name, e.g. alice/mind-the-jam
-#   - a secret    BUTLER_API_KEY  an itch.io API key (itch.io > Settings > API keys)
-# The game page itself has to be created on itch.io first; see itch/README.md.
+# It publishes to https://jolyonbrown.itch.io/mind-the-jam. That page has to exist first (see
+# itch/README.md), and the repository needs one secret, added in GitHub under
+# Settings > Secrets and variables > Actions:
+#   BUTLER_API_KEY   an itch.io API key (itch.io > Settings > API keys)
+# Until that secret exists the workflow runs, says so, and sends nothing.
+#
+# If the game ever lives at a different itch.io address, add a repository variable ITCH_TARGET
+# (for example someone/another-name) and it is used instead.
 name: Publish to itch.io
 
 on:
@@ -17,15 +20,30 @@ permissions:
 
 jobs:
   itch:
-    if: ${{ vars.ITCH_TARGET != '' }}
     runs-on: ubuntu-latest
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: ${{ vars.ITCH_TARGET || 'jolyonbrown/mind-the-jam' }}
     steps:
+      - name: Check the itch.io key has been added
+        id: ready
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::notice::No BUTLER_API_KEY secret yet, so nothing was sent to itch.io."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.ready.outputs.go == 'true'
 
       - name: Build the upload
+        if: steps.ready.outputs.go == 'true'
         run: python3 tools/package.py
 
       - name: Fetch butler, itch.io's uploader
+        if: steps.ready.outputs.go == 'true'
         run: |
           curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
           unzip -q butler.zip -d butler
@@ -33,7 +51,5 @@ jobs:
           ./butler/butler -V
 
       - name: Push to itch.io
-        env:
-          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        if: steps.ready.outputs.go == 'true'
         run: ./butler/butler push dist/mind-the-jam-html5.zip "$ITCH_TARGET:html5" --userversion "$(git rev-parse --short HEAD)"
