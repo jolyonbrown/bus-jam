@@ -83,7 +83,8 @@ export class Game {
     canvas.addEventListener('pointerdown', (e) => {
       if (!this.level || this.attract || e.button > 0) return;
       const r = canvas.getBoundingClientRect();
-      this.tapAt(e.clientX - r.left, e.clientY - r.top);
+      // Fingers are less precise than a mouse pointer, so touches get more leeway.
+      this.tapAt(e.clientX - r.left, e.clientY - r.top, e.pointerType === 'mouse' ? 0.1 : 0.34);
     });
   }
 
@@ -96,6 +97,8 @@ export class Game {
     this.attract = !!opts.attract;
     this.sim = new Sim(level);
     this.theme = themeFor(this.levelIndex);
+    // Bigger lots mean longer drives, so traffic moves faster to keep trips about as long.
+    this.pace = Math.max(1, (level.w + level.h) / 15);
     this.fifo = [];
     this.flights = [];
     this.parts = [];
@@ -233,22 +236,33 @@ export class Game {
   // -------------------------------------------------------------------------------------------
   // Input
   // -------------------------------------------------------------------------------------------
-  pick(px, py) {
-    let best = null;
+  /**
+   * The parked vehicle under a point. `slop` (in cells) lets a near miss still count, which
+   * matters once the vehicles are small on a phone.
+   */
+  pick(px, py, slop = 0) {
+    const u = this.L.u;
+    let best = null, near = null, nearD = slop * u;
     for (const c of this.cars) {
       if (c.state !== 'lot') continue;
       const horiz = c.dir === 'E' || c.dir === 'W';
-      const hx = (horiz ? c.hl : c.hw) + this.L.u * 0.05, hy = (horiz ? c.hw : c.hl) + this.L.u * 0.05;
-      if (px < c.x - hx || px > c.x + hx) continue;
-      if (py < c.y - hy - c.h * 0.7 || py > c.y + hy - c.h * 0.25) continue;
-      // The car nearest the camera is drawn last, so it wins overlaps.
-      if (!best || c.y > best.y) best = c;
+      const hx = (horiz ? c.hl : c.hw) + u * 0.05, hy = (horiz ? c.hw : c.hl) + u * 0.05;
+      const top = c.y - hy - c.h * 0.7, bottom = c.y + hy - c.h * 0.25;
+      const dx = Math.max(0, Math.abs(px - c.x) - hx);
+      const dy = py < top ? top - py : py > bottom ? py - bottom : 0;
+      if (dx === 0 && dy === 0) {
+        // The car nearest the camera is drawn last, so it wins overlaps.
+        if (!best || c.y > best.y) best = c;
+      } else {
+        const d = Math.hypot(dx, dy);
+        if (d < nearD) { nearD = d; near = c; }
+      }
     }
-    return best;
+    return best || near;
   }
 
-  tapAt(px, py) {
-    const c = this.pick(px, py);
+  tapAt(px, py, slop = 0) {
+    const c = this.pick(px, py, slop);
     if (c) this.tapCar(c.id);
     return c ? c.id : -1;
   }
@@ -584,8 +598,9 @@ export class Game {
         else { limit = c.holdS; holding = true; }
       }
       const remaining = Math.max(0, limit - c.s);
-      const vt = Math.min(SPEED * u, Math.sqrt(2 * BRAKE * u * remaining) + (holding ? 0 : 0.8 * u));
-      c.speed = c.speed < vt ? Math.min(vt, c.speed + ACCEL * u * dt) : vt;
+      const pace = this.pace;
+      const vt = Math.min(SPEED * pace * u, Math.sqrt(2 * BRAKE * pace * u * remaining) + (holding ? 0 : 0.8 * u));
+      c.speed = c.speed < vt ? Math.min(vt, c.speed + ACCEL * pace * u * dt) : vt;
       const ns = Math.min(limit, c.s + c.speed * dt);
       const t = this._transform(c, ns);
       if (c.ghost > 0) c.ghost -= dt;
@@ -631,7 +646,7 @@ export class Game {
     }
 
     if (c.state === 'departing') {
-      c.speed = Math.min(SPEED * 1.2 * u, c.speed + ACCEL * u * dt);
+      c.speed = Math.min(SPEED * 1.2 * this.pace * u, c.speed + ACCEL * this.pace * u * dt);
       const ns = c.s + c.speed * dt;
       const t = this._transform(c, ns);
       if (c.ghost > 0) c.ghost -= dt;

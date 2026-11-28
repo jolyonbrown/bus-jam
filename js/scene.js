@@ -60,7 +60,8 @@ export function computeLayout(level, vw, vh, topPad, bottomPad) {
   const totalW = ringW + 2 * M.marginX;
   const totalH = M.pave + M.street + M.bayD + M.top + H + M.bottom + M.marginB;
   const availH = vh - topPad - bottomPad;
-  const u = Math.max(12, Math.min(vw / totalW, availH / totalH, 60));
+  // Capped so that the small early lots are not drawn enormous next to the big late ones.
+  const u = Math.max(12, Math.min(vw / totalW, availH / totalH, 46));
   const cx = vw / 2;
   const y0 = topPad + Math.max(0, (availH - totalH * u) * 0.4);
   const L = { u, vw, vh, W, H, B, cx };

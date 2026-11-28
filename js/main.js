@@ -16,6 +16,11 @@ const save = { unlocked: 1, stars: [], sfx: true, music: true, seen: {} };
 try {
   Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'));
 } catch { /* private mode, or corrupt data: start afresh */ }
+// The level set was rebuilt with much bigger car parks. Unlocked levels carry over, but stars
+// earned on the old layouts would be meaningless on the new ones.
+const LEVEL_SET = 2;
+const migrated = save.set !== LEVEL_SET && (save.stars || []).some((n) => n > 0);
+if (save.set !== LEVEL_SET) { save.stars = []; save.set = LEVEL_SET; }
 if (params.has('unlock')) save.unlocked = LEVELS.length;
 function persist() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* storage unavailable */ }
@@ -431,5 +436,8 @@ window.__mtj = { game, LEVELS, save, startLevel, showLevels, showTitle };
 fit();
 const jump = Number(params.get('level'));
 if (jump >= 1 && jump <= LEVELS.length) startLevel(jump - 1, true);
-else showTitle();
+else {
+  showTitle();
+  if (migrated) setTimeout(() => toast('<b>Bigger car parks have arrived!</b> Your unlocked levels are kept; stars start afresh.', 7000), 700);
+}
 game.start();

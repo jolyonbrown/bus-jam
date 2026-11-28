@@ -14,7 +14,8 @@ nothing to board, you are jammed.
 
 ## What's in it
 
-- 12 levels of rising difficulty, every one verified solvable
+- 12 levels of rising difficulty, every one verified solvable: from a 4×4 corner plot with three
+  cars to a 10×12 car park with 46 vehicles and 176 passengers
 - Cars (4 seats), buses (6 seats) and bubble cars (2 seats), roadworks, and mystery vehicles that
   hide their colour until their way out is clear
 - Three-star ratings: win first time, without a hint, for all three
