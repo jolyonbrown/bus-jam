@@ -284,7 +284,7 @@ function onEnd(result, stats, attract) {
       <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
       <h2>${last ? 'Town unjammed!' : praise}</h2>
       <div class="big-stars">${[0, 1, 2].map((k) => STAR.replace('<svg', `<svg class="${k < stars ? 'on' : ''}" style="animation-delay:${0.25 + k * 0.28}s"`)).join('')}</div>
-      <p class="sub">${last ? `You cleared every level with ${total} of ${LEVELS.length * 3} stars.` : stars === 3 ? 'No jams, no hints. Three stars!' : hintUsed && fails === 0 ? 'Solved with a hint. Go without for three stars.' : 'Win first time, without hints, for three stars.'}</p>
+      <p class="sub">${last ? `That was the last level. You have ${total} of ${LEVELS.length * 3} stars.` : stars === 3 ? 'No jams, no hints. Three stars!' : hintUsed && fails === 0 ? 'Solved with a hint. Go without for three stars.' : 'Win first time, without hints, for three stars.'}</p>
       <div class="stats"><span>Time <b>${fmtTime(stats.time)}</b></span><span>Bumps <b>${stats.bumps}</b></span></div>
       <div class="actions">
         ${last ? '<button class="btn" id="m-levels2">Level select</button>' : '<button class="btn" id="m-next">Next level</button>'}
