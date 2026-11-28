@@ -133,12 +133,8 @@ python3 tools/palette.py  # fails if any two colours get too close
 
 ## Publishing
 
-`main` holds the source. GitHub Pages serves the site from the `gh-pages` branch, which carries
-the same files, so publishing is:
-
-```sh
-git push origin main:gh-pages
-```
+GitHub Pages serves the site straight from `main`, so anything pushed or merged there goes live a
+minute or so later. There is no separate publishing branch and nothing to build.
 
 ## Credits
 
