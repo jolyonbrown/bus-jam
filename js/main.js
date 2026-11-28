@@ -49,7 +49,15 @@ let tutorialStep = 0;
 let attractTimer = 0;
 
 const game = new Game($('scene'), $('backdrop'), {
-  sfx: (name, a) => audio.play(name, a),
+  sfx: (name, a) => {
+    audio.play(name, a);
+    // A little rumble on phones that support it.
+    if (save.sfx && navigator.vibrate) {
+      if (name === 'honk' || name === 'nope') navigator.vibrate(18);
+      else if (name === 'fail') navigator.vibrate([70, 50, 70]);
+      else if (name === 'full') navigator.vibrate(10);
+    }
+  },
   onEnd,
   onProgress: (left) => { $('hud-left').textContent = left; },
   onEvent,
@@ -355,9 +363,10 @@ function applySound() {
   persist();
 }
 
-// Browsers only allow audio after a gesture.
-window.addEventListener('pointerdown', () => audio.initAudio(), { capture: true });
-window.addEventListener('keydown', () => audio.initAudio(), { capture: true });
+// Browsers only allow audio after a gesture (and iOS is fussy about which one).
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+  window.addEventListener(ev, () => audio.initAudio(), { capture: true, passive: true });
+}
 
 $('btn-play').addEventListener('click', () => {
   audio.play('click');

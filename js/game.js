@@ -79,8 +79,9 @@ export class Game {
     this.quiet = false;
     this._frame = this._frame.bind(this);
     this._last = 0;
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
-      if (!this.level || this.attract) return;
+      if (!this.level || this.attract || e.button > 0) return;
       const r = canvas.getBoundingClientRect();
       this.tapAt(e.clientX - r.left, e.clientY - r.top);
     });
@@ -107,6 +108,8 @@ export class Game {
     this.ended = null;
     this.endT = 0;
     this.endNotified = false;
+    this.failHold = 0;
+    this.streakT = 0;
     this.pointerId = -1;
     this.seq = 0;
     this.stats = { bumps: 0, hints: 0, time: 0, moves: 0 };
@@ -181,7 +184,11 @@ export class Game {
   }
 
   /** Call when web fonts have finished loading so painted labels use them. */
-  repaint() { if (this.level) this._paintBg(); }
+  repaint() {
+    if (!this.level) return;
+    for (const c of this.cars) c.sprite = null;
+    this._paintBg();
+  }
 
   start() {
     if (this.running) return;
@@ -283,7 +290,7 @@ export class Game {
     const events = this.sim.move(id, bay);
     if (!events) return false;
     this.stats.moves++;
-    if (this.pointerId === id) this.pointerId = -1;
+    this.pointerId = -1; // any hint on screen was for the position we just left
 
     c.state = 'exiting';
     c.bay = bay;
