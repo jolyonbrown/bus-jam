@@ -1,47 +1,92 @@
 # Mind the Jam!
 
-A colour-matching traffic jam puzzle for phones and desktops.
+A colour-matching traffic jam puzzle for phones, tablets and desktops. No install, no build step,
+no accounts: it is a static web page.
 
 **Play it:** https://jolyonbrown.github.io/bus-jam/
 
-A queue of passengers is waiting at the bus stop, but every car, bus and bubble car is boxed into
-a tangled car park. Tap a vehicle with a clear road ahead and it drives round to a bay. Passengers
-only board vehicles of their own colour, strictly in queue order. Full vehicles drive away and free
-their bay. Empty the car park and the queue to clear the level.
+![Four levels of Mind the Jam: a summer car park, a rainy spring day, an autumn shower and a blizzard](assets/screenshots.jpg)
 
-Careful: bays are limited. If every bay is taken and the passenger at the front of the queue has
-nothing to board, you are jammed.
+## How to play
+
+A queue of passengers is waiting at the bus stop, but every vehicle is boxed into a tangled car
+park.
+
+1. Tap a vehicle with a clear road ahead and it drives round to a free bay.
+2. Passengers board strictly in queue order, and only onto a vehicle of their own colour.
+3. A full vehicle drives away and frees its bay.
+4. Empty the car park and the queue to clear the level.
+
+Bays are limited. If every bay is taken and the passenger at the front of the queue has nothing to
+board, you are jammed.
+
+| Control | Touch / mouse | Keyboard |
+| --- | --- | --- |
+| Move a vehicle | Tap it | |
+| Hint | Lightbulb | `H` |
+| Undo last move | Curved arrow | `U` or `Ctrl`+`Z` |
+| Restart level | Circular arrow | `R` |
+| Menu (level select, sound, bigger passengers) | ☰ | `Esc` goes back |
 
 ## What's in it
 
-- 32 levels of rising difficulty, every one verified solvable: from a 4×4 corner plot with three
-  cars to a 10×13 car park with 57 vehicles and 234 passengers
-- Cars (4 seats), buses (6), bubble cars (2) and coaches (8)
-- A new idea every few levels, then all of them at once:
-  - roadworks that never move
-  - mystery vehicles that hide their colour until their way out is clear
-  - wheel clamps that only come off after a number of vehicles have left
-  - mystery passengers who hide their colour until they near the front of the queue
-  - padlocked vehicles that wait for the vehicle carrying their key
-  - closed bays that open once enough passengers have boarded
-  - multi-storey garages that roll their vehicles out one at a time, in a fixed order
-- Three-star ratings: win first time, without a hint or an undo, for all three
-- Undo: take back one move at a time, as far as you like, including straight from the "Jammed!"
-  dialog
-- A hint button backed by a real solver. It will also tell you when a position can no longer be won
-- Four seasons of scenery and a different forecast on every level: spring showers with umbrellas
-  and puddles, summer butterflies and sunglasses, thunderstorms, gusty autumn days with leaves
-  blowing about, snow and blizzards with scarves
-- Sound effects and music synthesised in the browser, with separate toggles
-- Sized for the screen: compact on a phone, larger pieces and passengers on tablets and desktops,
-  with a "Bigger passengers" switch in the menu for anyone who wants more
-- Progress saved in the browser
+**32 levels**, every one verified solvable, from a 4×4 corner plot with three cars to a 10×13 car
+park with 57 vehicles and 234 passengers.
+
+**Four kinds of vehicle:** bubble cars (2 seats), cars (4), buses (6) and coaches (8).
+
+**A new idea every few levels**, then all of them at once:
+
+| From level | Element | What it does |
+| --- | --- | --- |
+| 3 | Buses | Three spaces long, six seats |
+| 4 | Bubble cars | One space, two seats: quick to fill, but they still take a whole bay |
+| 5 | Roadworks | Cones, planters and barriers that never move |
+| 8 | Mystery vehicles | Colour hidden under a dust sheet until the way out is clear |
+| 13 | Coaches | Four spaces long, eight seats |
+| 15 | Wheel clamps | Stuck until a countdown reaches zero; it drops each time any vehicle leaves |
+| 18 | Mystery passengers | Parts of the queue hide their colour until they are six from the front |
+| 21 | Lock & key | A padlocked vehicle waits for the vehicle carrying the matching key |
+| 24 | Closed bays | Coned off until enough passengers have boarded |
+| 27 | Multi-storey garages | Roll vehicles out one at a time, in the order shown on the roof |
+
+**Help when you want it**
+
+- **Undo** takes back one move at a time, as far as you like, including straight from the
+  "Jammed!" dialog.
+- **Hints** come from a real solver. It also says when a position can no longer be won.
+- **Stars:** three for winning first time without a hint or an undo; each of those costs one.
+
+**Seasons and weather**
+
+The scenery turns through spring, summer, autumn and winter every three levels, and each level has
+its own forecast: spring showers with umbrellas and puddles, summer butterflies and sunglasses,
+thunderstorms, gusty autumn days with leaves blowing about, snow and blizzards with scarves. Wet
+and windy levels have a quiet bed of rain or wind under the music.
+
+**Easy on the eyes**
+
+- Sized for the screen: compact on a phone; on tablets and desktops the board fills the space and
+  passengers get a comfortable minimum size of their own.
+- A **Bigger passengers** switch in the menu enlarges the queue by a further third. It is
+  remembered per device.
+- The seven colours are chosen so that every pair stays apart for colour-deficient eyes as well:
+  colours that share a hue family also differ in lightness (dark blue against light purple, deep
+  red against pale yellow). `tools/palette.py` measures this.
+- Weather darkens the scenery only; vehicles and passengers keep their full colour.
+- Lightning flashes are skipped on devices set to reduce motion.
+
+**Also**
+
+- Sound effects and music are synthesised in the browser, with separate switches.
+- Progress and settings are saved in the browser, per device.
+- Add it to a phone or tablet Home Screen and it opens full-screen like an app.
 
 Handy URL switches: `?unlock` opens every level, `?level=7` jumps straight to a level.
 
 ## Running it locally
 
-There is no build step. Serve the folder with any static file server:
+There is nothing to build. Serve the folder with any static file server:
 
 ```sh
 python3 -m http.server 8080   # then open http://localhost:8080
@@ -51,25 +96,49 @@ python3 -m http.server 8080   # then open http://localhost:8080
 
 | Path | What it does |
 | --- | --- |
+| `index.html`, `css/style.css` | The page, menus and HUD |
 | `js/sim.js` | The rules: who can move, who boards what, clamps, locks, garages, win/lose, plus the solver |
-| `js/game.js` | Animation, input and rendering of the board |
+| `js/game.js` | Animation, input, undo and rendering of the board |
 | `js/scene.js` | Layout maths, seasons, the per-level weather forecast and the static scenery |
-| `js/draw.js` | Vector art for vehicles, passengers and props |
-| `js/audio.js` | Web Audio sound effects and music |
-| `js/main.js` | Menus, HUD, tutorial tips, saved progress |
+| `js/draw.js` | Vector art for vehicles, passengers and props, and the colour palette |
+| `js/audio.js` | Web Audio sound effects, weather ambience and music |
+| `js/main.js` | Menus, tutorial tips, settings and saved progress |
 | `js/levels.js` | The 32 levels (generated) |
 | `tools/gen.mjs` | Level generator: builds layouts, writes queues, grades difficulty with bots |
-| `tools/e2e.cjs` | Browser test that plays every level to the win screen |
+| `tools/e2e.cjs` | Browser test that plays every level to the win screen and exercises undo, hints and menus |
 | `tools/palette.py` | Measures how far apart the colours are under simulated colour-deficient vision |
 
-Regenerate the levels with `node tools/gen.mjs write` (this rebuilds levels 13 onwards and leaves
-the first twelve as they are; add `--all` to rebuild those too), and check everything still plays
-through with `node tools/e2e.cjs` (needs Playwright).
+The rules resolve instantly when a vehicle is tapped, so the outcome never depends on how fast you
+tap; the animation then catches up. Undo works by replaying the rules without the last move.
+
+### Levels
+
+Each level is built so that the car park can always be emptied, given a queue by playing a hidden
+"intended" solution, checked under the real rules, and then graded by bots that play the way a
+casual and a careful player would. The generator keeps the candidate closest to that level's
+target difficulty.
+
+```sh
+node tools/gen.mjs write          # rebuild levels 13 onwards (the first twelve are kept as they are)
+node tools/gen.mjs write --all    # rebuild every level
+node tools/gen.mjs explore 20     # print candidate statistics for one level
+```
+
+### Checks
+
+```sh
+node tools/e2e.cjs        # needs Playwright with Chromium
+python3 tools/palette.py  # fails if any two colours get too close
+```
 
 ## Publishing
 
-The site is served by GitHub Pages from the `gh-pages` branch, which holds the same files as the
-source branch.
+`main` holds the source. GitHub Pages serves the site from the `gh-pages` branch, which carries
+the same files, so publishing is:
+
+```sh
+git push origin main:gh-pages
+```
 
 ## Credits
 
