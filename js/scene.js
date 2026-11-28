@@ -283,7 +283,8 @@ export function paintScenery(ctx, L, level, seed) {
   D.drawLamp(ctx, L.ringX0 + 0.1 * u, L.paveY0 + 0.5 * u, u);
   D.drawLamp(ctx, L.ringX1 - 0.1 * u, L.paveY0 + 0.5 * u, u);
   D.drawBench(ctx, L.cx, L.paveY0 + 0.52 * u, u);
-  D.drawBusStopSign(ctx, L.qXF + 0.62 * u, L.qYA + 0.16 * u, u * 0.9);
+  // Kept short so it never hides anyone standing in the back row.
+  D.drawBusStopSign(ctx, Math.min(L.qXF + 0.64 * u, vw - 0.24 * u), L.qYA + 0.2 * u, u * 0.7);
 }
 
 /** Trees and bushes that live on the grass around the car park. */
