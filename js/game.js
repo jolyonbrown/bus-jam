@@ -609,6 +609,8 @@ export class Game {
         c.x = L.bays[c.bay].x; c.y = this._stopY(c); c.ang = -Math.PI / 2;
         c.speed = 0;
         c.squash = 0.55;
+        this._puff(c.x - c.hw, c.y + c.hl * 0.8 - c.h * 0.2, 0.1 * u, 0.35);
+        this._puff(c.x + c.hw, c.y + c.hl * 0.8 - c.h * 0.2, 0.1 * u, 0.35);
         this.sfx('dock');
         this.emit('dock', { id: c.id });
       }
@@ -904,7 +906,7 @@ export class Game {
     for (const it of list) {
       if (it.py !== undefined) {
         const wob = it.wobble > 0 ? Math.sin(it.wobble * 28) * it.wobble * 0.06 * u : 0;
-        const s = this.introT < 0.5 ? easeOutBack(clamp(this.introT * 2.4 - it.i * 0.1, 0, 1)) : 1;
+        const s = this.introT < 0.8 ? easeOutBack(clamp(this.introT * 2.2 - it.i * 0.12, 0, 1)) : 1;
         if (s <= 0) continue;
         ctx.save();
         ctx.translate(it.px + wob, it.py + 0.12 * u);
@@ -924,7 +926,7 @@ export class Game {
       }
       let sx = 1 - c.squash * 0.12, sy = 1 + c.squash * 0.1;
       let scale = 1;
-      if (c.intro < 1) scale = easeOutBack(clamp(c.intro * 1.6 - c.id * 0.035, 0, 1));
+      if (c.intro < 1) scale = easeOutBack(clamp(c.intro * (1 + this.cars.length * 0.035) - c.id * 0.035, 0, 1));
       if (scale <= 0.01) continue;
       let ang = c.ang;
       if (c.wobble > 0) ang += Math.sin(c.wobble * 30) * c.wobble * 0.07;

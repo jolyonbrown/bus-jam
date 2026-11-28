@@ -35,7 +35,7 @@ html, body {
   touch-action: manipulation;
 }
 
-#stage { position: fixed; inset: 0; will-change: transform; }
+#stage { position: fixed; top: 0; right: 0; bottom: 0; left: 0; will-change: transform; }
 #stage canvas { position: absolute; left: 0; top: 0; display: block; }
 #scene { touch-action: none; cursor: pointer; }
 
@@ -44,7 +44,7 @@ html, body {
 /* ---------- veil behind menus ---------- */
 #veil {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   pointer-events: none;
   background: radial-gradient(120% 90% at 50% 40%, rgba(31, 37, 71, 0.5), rgba(20, 24, 50, 0.82));
   backdrop-filter: blur(3px);
@@ -188,7 +188,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 /* ---------- screens ---------- */
 .screen {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   z-index: 10;
   display: grid;
   place-items: center;
@@ -272,7 +272,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 /* ---------- modal ---------- */
 .modal {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   z-index: 20;
   display: grid;
   place-items: center;
@@ -335,7 +335,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 @media (orientation: landscape) and (max-height: 440px) {
   #rotate {
     position: fixed;
-    inset: 0;
+    top: 0; right: 0; bottom: 0; left: 0;
     z-index: 50;
     display: flex;
     flex-direction: column;
