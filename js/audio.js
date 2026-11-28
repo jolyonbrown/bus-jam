@@ -150,6 +150,11 @@ export function play(name, a = 0) {
       [79, 84, 88].forEach((n, i) => tone(b, midi(n), 0.3, { type: 'triangle', vol: 0.11, when: i * 0.07 }));
       noise(b, 0.2, { vol: 0.06, type: 'highpass', from: 2500, when: 0.02 });
       break;
+    case 'undo':
+      noise(b, 0.2, { vol: 0.09, type: 'bandpass', from: 1800, to: 500, q: 1.2 });
+      tone(b, 660, 0.09, { type: 'triangle', vol: 0.1, to: 440 });
+      tone(b, 440, 0.14, { type: 'triangle', vol: 0.09, to: 330, when: 0.08 });
+      break;
     case 'nope':
       tone(b, 160, 0.1, { type: 'square', vol: 0.06, curve: 'flat' });
       tone(b, 130, 0.14, { type: 'square', vol: 0.06, curve: 'flat', when: 0.12 });

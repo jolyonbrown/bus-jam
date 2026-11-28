@@ -27,7 +27,7 @@
   <div id="veil"></div>
 
   <header id="hud" hidden>
-    <button class="icon-btn" id="btn-back" aria-label="Back to levels" title="Levels">
+    <button class="icon-btn" id="btn-back" aria-label="Menu" title="Menu" aria-haspopup="true">
       <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
     <div class="hud-title">
@@ -36,18 +36,19 @@
     </div>
     <div class="hud-right">
       <button class="icon-btn" id="btn-hint" aria-label="Hint" title="Hint (costs a star)">
-        <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2.2h5c.1-1 .5-1.700 1.100-2.200A6 6 0 0 0 12 3z"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2.2h5c.1-1 .5-1.7 1.1-2.2A6 6 0 0 0 12 3z"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-undo" aria-label="Undo last move" title="Undo (costs a star)" disabled>
+        <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
       </button>
       <button class="icon-btn" id="btn-restart" aria-label="Restart level" title="Restart">
-        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.600-5.900"/><path d="M4 4v5h5"/></svg>
-      </button>
-      <button class="icon-btn" id="btn-sound" aria-label="Sound settings" title="Sound">
-        <svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path class="waves" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/><path class="cross" d="M16 9.500l5 5M21 9.500l-5 5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 4v5h5"/></svg>
       </button>
     </div>
   </header>
 
   <div id="sound-menu" class="popover" hidden>
+    <button class="menu-row" id="btn-to-levels"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span>Level select</span></button>
     <label class="switch"><span>Sound effects</span><input type="checkbox" id="opt-sfx" checked><i></i></label>
     <label class="switch"><span>Music</span><input type="checkbox" id="opt-music" checked><i></i></label>
   </div>
@@ -71,9 +72,9 @@
   <section id="levels" class="screen" hidden>
     <div class="levels-wrap">
       <div class="levels-head">
-        <button class="icon-btn" id="btn-levels-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M14.500 5l-7 7 7 7"/></svg></button>
+        <button class="icon-btn" id="btn-levels-back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M14.5 5l-7 7 7 7"/></svg></button>
         <h2>Choose a level</h2>
-        <div class="star-total"><svg viewBox="0 0 24 24"><path d="M12 2.500l2.900 6.100 6.600.900-4.800 4.700 1.200 6.600L12 17.700l-5.900 3.100 1.200-6.600L2.500 9.500l6.600-.900z"/></svg><span id="star-total">0/36</span></div>
+        <div class="star-total"><svg viewBox="0 0 24 24"><path d="M12 2.500l2.900 6.100 6.600.900-4.800 4.700 1.200 6.600L12 17.700l-5.900 3.100 1.200-6.600L2.5 9.500l6.600-.900z"/></svg><span id="star-total">0/36</span></div>
       </div>
       <div class="level-grid" id="level-grid"></div>
     </div>

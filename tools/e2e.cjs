@@ -117,6 +117,71 @@ function serve() {
     await page.close();
   }
 
+  // Undo: takes back exactly one move, as often as asked, and costs a star.
+  {
+    const page = await open('?level=27&unlock&speed=8');
+    await dismissIntro(page);
+    const sol = await page.evaluate(() => window.__mtj.LEVELS[26].solution);
+    const disabledAtStart = await page.$eval('#btn-undo', (b) => b.disabled);
+    const keys = [await page.evaluate(() => window.__mtj.game.sim.key())];
+    for (let i = 0; i < 9; i++) {
+      await page.evaluate((v) => window.__mtj.game.tapCar(v), sol[i]);
+      keys.push(await page.evaluate(() => window.__mtj.game.sim.key()));
+      await page.waitForTimeout(60);
+    }
+    let exact = true;
+    for (let i = 8; i >= 5; i--) {
+      await page.click('#btn-undo');
+      const st = await page.evaluate(() => {
+        const g = window.__mtj.game, sim = g.sim;
+        // What is on screen must agree with the rules, vehicle by vehicle.
+        const agree = g.cars.every((c) => {
+          const v = sim.vehicles[c.id];
+          const want = v.inLot ? 'lot' : v.parked ? 'parked' : v.gone ? 'gone' : 'docked';
+          return c.state === want && (want !== 'docked' || (c.landed === v.fill && c.seats.filter(Boolean).length === v.fill));
+        });
+        return { key: sim.key(), agree, head: g.queueHead === sim.qi, idle: g.isIdle() };
+      });
+      if (st.key !== keys[i] || !st.agree || !st.head || !st.idle) exact = false;
+    }
+    check(disabledAtStart, 'undo is disabled before the first move');
+    check(exact, 'four undos in a row each restore the exact earlier position, on screen and in the rules');
+    for (let i = 5; i < sol.length; i++) {
+      await page.evaluate((v) => window.__mtj.game.tapCar(v), sol[i]);
+      await page.waitForTimeout(120);
+    }
+    await page.waitForSelector('#m-next', { timeout: 45000 });
+    const stars = await page.$$eval('.big-stars svg.on', (n) => n.length);
+    check(stars === 2, `level finished after undoing is worth ${stars} stars`);
+    await page.close();
+  }
+  {
+    const page = await open('?level=2&unlock&speed=8');
+    await dismissIntro(page);
+    for (let i = 0; i < 12; i++) {
+      const done = await page.evaluate(() => {
+        const g = window.__mtj.game, sim = g.sim;
+        if (sim.status !== 'playing') return true;
+        const need = sim.queue[sim.qi];
+        const m = sim.movable();
+        g.tapCar(m.find((id) => sim.vehicles[id].color !== need) ?? m[0]);
+        return false;
+      });
+      if (done) break;
+      await page.waitForTimeout(150);
+    }
+    await page.waitForSelector('#m-undo', { timeout: 15000 });
+    await page.click('#m-undo');
+    await page.waitForTimeout(200);
+    const st = await page.evaluate(() => ({ status: window.__mtj.game.sim.status, ended: window.__mtj.game.ended, modal: !document.getElementById('modal').hidden }));
+    check(st.status === 'playing' && !st.ended && !st.modal, 'undo from the Jammed! dialog puts the level back in play');
+    await page.click('#btn-back');
+    await page.click('#btn-to-levels');
+    await page.waitForSelector('.tile');
+    check(true, 'menu button leads to level select');
+    await page.close();
+  }
+
   // Later-level twists: clamped and padlocked vehicles refuse to move, hints still work.
   {
     const page = await open('?level=22&unlock&speed=4');

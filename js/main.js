@@ -49,6 +49,7 @@ const FAIL_TIPS = [
   'Every parked vehicle holds a bay until it is full. Don\'t bring out colours nobody is waiting for yet.',
   'Sometimes you must dig a blocker out early. Check its passengers are not too far back in the queue.',
   'Stuck? The lightbulb shows a safe move, at the cost of a star.',
+  'Undo takes back one move at a time, as far as you like. Handy when a finger slips.',
   'Small vehicles fill fast and free their bay quickly. Big ones sit there for a while.',
   'A vehicle nobody is waiting for still costs a bay. Count your free bays before you dig.',
 ];
@@ -60,6 +61,7 @@ let mode = 'title';      // title | levels | play
 let current = 0;
 let fails = 0;
 let hintUsed = false;
+let undoUsed = false;
 let tutorialStep = 0;
 let attractTimer = 0;
 
@@ -75,6 +77,7 @@ const game = new Game($('scene'), $('backdrop'), {
   },
   onEnd,
   onProgress: (left) => { $('hud-left').textContent = left; },
+  onHistory: (n) => { $('btn-undo').disabled = n === 0; },
   onEvent,
 });
 
@@ -187,11 +190,13 @@ function startLevel(i, fresh) {
   current = i;
   if (fresh) fails = 0;
   hintUsed = false;
+  undoUsed = false;
   tutorialStep = 0;
   setMode('play');
   $('hud-num').textContent = `Level ${i + 1}`;
   $('hud-name').textContent = LEVELS[i].name;
   $('btn-hint').classList.remove('used');
+  $('btn-undo').classList.remove('used');
   fit();
   game.load(LEVELS[i], { index: i });
   const intro = INTROS[i];
@@ -298,7 +303,9 @@ function onEnd(result, stats, attract) {
   hideToast();
   game.showPointer(-1);
   if (result === 'won') {
-    const stars = Math.max(1, 3 - fails - (hintUsed ? 1 : 0));
+    const stars = Math.max(1, 3 - fails - (hintUsed ? 1 : 0) - (undoUsed ? 1 : 0));
+    const helped = hintUsed && undoUsed ? 'a hint and an undo' : hintUsed ? 'a hint' : 'an undo';
+    $('btn-undo').disabled = true;
     save.stars[current] = Math.max(save.stars[current] || 0, stars);
     save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, current + 2));
     persist();
@@ -309,7 +316,7 @@ function onEnd(result, stats, attract) {
       <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
       <h2>${last ? 'Town unjammed!' : praise}</h2>
       <div class="big-stars">${[0, 1, 2].map((k) => STAR.replace('<svg', `<svg class="${k < stars ? 'on' : ''}" style="animation-delay:${0.25 + k * 0.28}s"`)).join('')}</div>
-      <p class="sub">${last ? `That was the last level. You have ${total} of ${LEVELS.length * 3} stars.` : stars === 3 ? 'No jams, no hints. Three stars!' : hintUsed && fails === 0 ? 'Solved with a hint. Go without for three stars.' : 'Win first time, without hints, for three stars.'}</p>
+      <p class="sub">${last ? `That was the last level. You have ${total} of ${LEVELS.length * 3} stars.` : stars === 3 ? 'No jams, no hints, no undos. Three stars!' : (hintUsed || undoUsed) && fails === 0 ? `Solved with ${helped}. Go without for three stars.` : 'Win first time, without hints or undos, for three stars.'}</p>
       <div class="stats"><span>Time <b>${fmtTime(stats.time)}</b></span><span>Bumps <b>${stats.bumps}</b></span></div>
       <div class="actions">
         ${last ? '<button class="btn" id="m-levels2">Level select</button>' : '<button class="btn" id="m-next">Next level</button>'}
@@ -321,19 +328,30 @@ function onEnd(result, stats, attract) {
     for (const id of ['m-levels', 'm-levels2']) if ($(id)) $(id).addEventListener('click', () => { audio.play('click'); showLevels(); });
     $('m-replay').addEventListener('click', () => { audio.play('click'); startLevel(current, true); });
   } else {
-    fails++;
     openModal(`
       <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
       <h2 class="bad">Jammed!</h2>
       <p class="sub">Every bay is taken and the next passenger has no ride.</p>
-      <p class="tip">${FAIL_TIPS[(fails - 1 + current) % FAIL_TIPS.length]}</p>
+      <p class="tip">${FAIL_TIPS[(fails + current) % FAIL_TIPS.length]}</p>
       <div class="actions">
-        <button class="btn" id="m-retry">Try again</button>
-        <div class="row"><button class="btn plain" id="m-levels">Levels</button></div>
+        <button class="btn" id="m-undo">Undo last move</button>
+        <div class="row"><button class="btn plain" id="m-retry">Start again</button><button class="btn plain" id="m-levels">Levels</button></div>
       </div>`);
-    $('m-retry').addEventListener('click', () => { audio.play('click'); startLevel(current, false); });
+    $('m-undo').addEventListener('click', () => { audio.play('click'); doUndo(); });
+    $('m-retry').addEventListener('click', () => { audio.play('click'); fails++; startLevel(current, false); });
     $('m-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
   }
+}
+
+/** Take back one move (from the HUD button, the keyboard, or the "Jammed!" dialog). */
+function doUndo() {
+  if (mode !== 'play' || !game.undo()) return;
+  closeModal();
+  if (!undoUsed) toast('Back one move. <b>Undo costs a star</b>, just like a hint.', 3600);
+  else hideToast();
+  undoUsed = true;
+  $('btn-undo').classList.add('used');
+  if (current === 0) tutorialPoint();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -427,7 +445,6 @@ function applySound() {
   $('opt-music').checked = save.music;
   $('chip-sfx').setAttribute('aria-pressed', String(save.sfx));
   $('chip-music').setAttribute('aria-pressed', String(save.music));
-  $('btn-sound').classList.toggle('muted', !save.sfx && !save.music);
   persist();
 }
 
@@ -444,7 +461,14 @@ $('btn-play').addEventListener('click', () => {
 });
 $('btn-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
 $('btn-levels-back').addEventListener('click', () => { audio.play('click'); showTitle(); });
-$('btn-back').addEventListener('click', () => { audio.play('click'); showLevels(); });
+// The menu button opens a small panel: level select and the sound switches.
+$('btn-back').addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio.play('click');
+  $('sound-menu').hidden = !$('sound-menu').hidden;
+});
+$('btn-to-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
+$('btn-undo').addEventListener('click', () => { audio.play('click'); doUndo(); });
 $('btn-restart').addEventListener('click', () => {
   audio.play('click');
   // Restarting a level you have already started counts as a failed attempt.
@@ -466,13 +490,8 @@ $('btn-hint').addEventListener('click', () => {
     toast('This one has me stumped too!', 3000);
   }
 });
-$('btn-sound').addEventListener('click', (e) => {
-  e.stopPropagation();
-  audio.play('click');
-  $('sound-menu').hidden = !$('sound-menu').hidden;
-});
 document.addEventListener('pointerdown', (e) => {
-  if (!$('sound-menu').hidden && !e.target.closest('#sound-menu') && !e.target.closest('#btn-sound')) $('sound-menu').hidden = true;
+  if (!$('sound-menu').hidden && !e.target.closest('#sound-menu') && !e.target.closest('#btn-back')) $('sound-menu').hidden = true;
 });
 $('opt-sfx').addEventListener('change', (e) => { save.sfx = e.target.checked; applySound(); audio.play('click'); });
 $('opt-music').addEventListener('change', (e) => { save.music = e.target.checked; applySound(); });
@@ -484,6 +503,9 @@ window.addEventListener('keydown', (e) => {
     if (!$('sound-menu').hidden) $('sound-menu').hidden = true;
     else if (mode === 'play' && $('modal').hidden) showLevels();
     else if (mode === 'levels') showTitle();
+  } else if (mode === 'play' && (e.key === 'u' || e.key === 'U' || ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')))) {
+    // Works while playing and from the "Jammed!" dialog.
+    if ($('modal').hidden || $('m-undo')) { e.preventDefault(); doUndo(); }
   } else if (mode === 'play' && $('modal').hidden) {
     if (e.key === 'r' || e.key === 'R') $('btn-restart').click();
     else if (e.key === 'h' || e.key === 'H') $('btn-hint').click();

@@ -25,7 +25,9 @@ nothing to board, you are jammed.
   - padlocked vehicles that wait for the vehicle carrying their key
   - closed bays that open once enough passengers have boarded
   - multi-storey garages that roll their vehicles out one at a time, in a fixed order
-- Three-star ratings: win first time, without a hint, for all three
+- Three-star ratings: win first time, without a hint or an undo, for all three
+- Undo: take back one move at a time, as far as you like, including straight from the "Jammed!"
+  dialog
 - A hint button backed by a real solver. It will also tell you when a position can no longer be won
 - Four seasons of scenery, with petals, butterflies, falling leaves and snow
 - Sound effects and music synthesised in the browser, with separate toggles

@@ -117,6 +117,7 @@ export class Game {
     this.pointerId = -1;
     this.seq = 0;
     this.stats = { bumps: 0, hints: 0, time: 0, moves: 0 };
+    this.history = []; // every move made, so any number of them can be taken back
     this.auto = opts.attract ? { moves: level.solution.slice(), i: 0, t: 1.4 } : null;
     this.introT = 0;
 
@@ -149,6 +150,7 @@ export class Game {
     for (const p of this.people) p.d = p.i * this.L.spacing + 7 * this.L.u;
     this._refreshArrows();
     this._progress();
+    this._historyChanged();
   }
 
   resize(vw, vh, dpr) {
@@ -336,6 +338,8 @@ export class Game {
     const events = this.sim.move(id, bay);
     if (!events) return false;
     this.stats.moves++;
+    this.history.push({ id, bay });
+    this._historyChanged();
     this.pointerId = -1; // any hint on screen was for the position we just left
 
     c.state = 'exiting';
@@ -363,6 +367,90 @@ export class Game {
     this.sfx('vroom', c.len);
     this._refreshArrows();
     this.emit('move', { id, status: this.sim.status });
+    return true;
+  }
+
+  _historyChanged() {
+    if (this.hooks.onHistory && !this.attract) this.hooks.onHistory(this.history.length);
+  }
+
+  /**
+   * Take back the last move. The rules are replayed from the start without it, and everything on
+   * screen snaps to match: the vehicle is back in its space and its passengers back in the queue.
+   */
+  undo() {
+    if (this.attract || !this.history.length || this.ended === 'won') return false;
+    const last = this.history.pop();
+    const sim = new Sim(this.level);
+    const seats = this.cars.map(() => []);
+    for (const m of this.history) {
+      for (const e of sim.move(m.id, m.bay)) {
+        if (e.t === 'board') seats[e.id][e.seat] = { look: this.people[e.qi].look, pop: 1 };
+      }
+    }
+    this.sim = sim;
+    const L = this.L;
+    for (const c of this.cars) {
+      const v = sim.vehicles[c.id];
+      c.path = null; c.s = 0; c.speed = 0; c.wait = 0; c.ghost = 0;
+      c.flash = 0; c.squash = 0; c.elev = 0; c.vz = 0; c.bump = null; c.wobble = 0; c.leaveT = 0;
+      c.popping = false; c.sprite = null; c.intro = 1; c.spawnT = 1; c.releaseT = 0; c.badgePop = 0;
+      c.bay = -1; c.seats = []; c.landed = 0;
+      c.clampVis = v.clamp > sim.moves;
+      c.lockVis = v.lock >= 0 && !sim.keyOut[v.lock];
+      // A dust sheet that had not come off yet stays on; one already off stays off.
+      if (c.cover) c.revealT = -1;
+      if (v.inLot) {
+        c.state = 'lot';
+        c.cells = vehicleCells(v);
+        this._setHome(c);
+        c.x = c.homeX; c.y = c.homeY; c.ang = DIR_ANG[c.dir];
+      } else if (v.parked) {
+        c.state = 'parked';
+        c.cells = [];
+      } else if (v.gone) {
+        c.state = 'gone';
+      } else {
+        c.state = 'docked';
+        c.bay = v.bay;
+        c.seats = seats[c.id];
+        c.landed = v.fill;
+        c.x = L.bays[v.bay].x; c.y = this._stopY(c); c.ang = -Math.PI / 2;
+      }
+    }
+    for (const p of this.people) {
+      if (p.i < sim.qi) { p.state = 'done'; continue; }
+      p.state = 'queue';
+      p.d = (p.i - sim.qi) * L.spacing;
+      p.idle = 0; p.moving = false; p.pop = 0;
+      const q = queuePos(L, p.d);
+      p.x = q.x; p.y = q.y;
+    }
+    this.queueHead = sim.qi;
+    this.landedTotal = sim.qi;
+    this.fifo.length = 0;
+    this.flights.length = 0;
+    this.spawnQueue.length = 0;
+    this.keyFlights.length = 0;
+    this.parts.length = 0;
+    this.hopClock = 0; this.hopStreak = 0;
+    for (let b = 0; b < sim.bays.length; b++) {
+      this.bayQueue[b] = sim.bays[b] >= 0 ? [sim.bays[b]] : [];
+      this.bayBusy[b] = sim.bays[b] >= 0 ? sim.bays[b] : null;
+      if (this.bayOpenVis) this.bayOpenVis[b] = sim.qi >= this.level.bayOpen[b];
+    }
+    this.ended = null; this.endT = 0; this.endNotified = false; this.failHold = 0;
+    this.bayFlash = 0; this.shake = 0;
+    this.pointerId = -1;
+    this.stats.moves = this.history.length;
+    this._refreshArrows();
+    for (const c of this.cars) if (c.state === 'lot') c.arrow = c.arrowTarget;
+    // Show which vehicle came back.
+    const back = this.cars[last.id];
+    if (back.state === 'lot') { back.flash = 0.8; back.squash = 0.5; }
+    this._progress();
+    this._historyChanged();
+    this.sfx('undo');
     return true;
   }
 
