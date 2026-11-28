@@ -117,6 +117,52 @@ function serve() {
     await page.close();
   }
 
+  // The first level played the way a newcomer would: real clicks on whatever the tutorial points at.
+  {
+    const page = await open('');
+    await page.click('#btn-play');
+    await page.waitForSelector('#hud:not([hidden])');
+    await page.waitForTimeout(1200);
+    for (let i = 0; i < 6; i++) {
+      const target = await page.evaluate(() => {
+        const g = window.__mtj.game;
+        if (g.ended || g.sim.status !== 'playing') return null;
+        const c = g.cars[g.pointerId];
+        return c && c.state === 'lot' ? { x: c.x, y: c.y - c.h * 0.4 } : undefined;
+      });
+      if (target === null) break;
+      if (target) await page.mouse.click(target.x, target.y);
+      await page.waitForTimeout(1500);
+    }
+    let won = false;
+    try { await page.waitForSelector('#m-next', { timeout: 15000 }); won = true; } catch { /* reported below */ }
+    check(won, 'level 1: following the tutorial pointer with real clicks wins');
+    await page.waitForTimeout(400);
+    await page.click('#m-next');
+    await page.waitForTimeout(600);
+    const onTwo = await page.evaluate(() => document.getElementById('hud-num').textContent);
+    check(onTwo === 'Level 2', 'next level button moves on to level 2');
+    await page.reload();
+    await page.waitForFunction(() => window.__mtj && window.__mtj.game.level);
+    const saved = await page.evaluate(() => ({ unlocked: window.__mtj.save.unlocked, stars: window.__mtj.save.stars[0], label: document.getElementById('play-label').textContent }));
+    check(saved.unlocked === 2 && saved.stars === 3 && saved.label === 'Continue', 'progress survives a reload');
+    await page.close();
+  }
+
+  // Using a hint costs a star.
+  {
+    const page = await open('?level=2&unlock&speed=8');
+    await dismissIntro(page);
+    await page.click('#btn-hint');
+    const pointed = await page.evaluate(() => window.__mtj.game.pointerId);
+    const sol = await page.evaluate(() => window.__mtj.LEVELS[1].solution);
+    for (const id of sol) { await page.evaluate((v) => window.__mtj.game.tapCar(v), id); await page.waitForTimeout(120); }
+    await page.waitForSelector('#m-next', { timeout: 20000 });
+    const stars = await page.$$eval('.big-stars svg.on', (n) => n.length);
+    check(pointed >= 0 && stars === 2, `hint shown, and the win is then worth ${stars} stars`);
+    await page.close();
+  }
+
   // Menus render and navigate.
   {
     const page = await open('', { width: 1280, height: 800 });
