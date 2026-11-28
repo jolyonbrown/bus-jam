@@ -78,6 +78,7 @@ export class Game {
     this.bottomPad = 10;
     this.running = false;
     this.quiet = false;
+    this.bigPeople = false;
     this._frame = this._frame.bind(this);
     // People who ask their device for less motion get thunder without the lightning flash.
     this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -151,7 +152,7 @@ export class Game {
     this.bayQueue = Array.from({ length: level.bays }, () => []);
     this.bayBusy = new Array(level.bays).fill(null);
     this.relayout(true);
-    for (const p of this.people) p.d = p.i * this.L.spacing + 7 * this.L.u;
+    for (const p of this.people) p.d = p.i * this.L.spacing + 7 * this.L.q;
     this._refreshArrows();
     this._progress();
     this._historyChanged();
@@ -171,7 +172,7 @@ export class Game {
   /** Recompute pixel positions. Any animation in flight is fast-forwarded first. */
   relayout(fresh) {
     if (!fresh) this.settle();
-    const L = this.L = computeLayout(this.level, this.vw, this.vh, this.topPad, this.bottomPad);
+    const L = this.L = computeLayout(this.level, this.vw, this.vh, this.topPad, this.bottomPad, this.bigPeople);
     const u = L.u;
     for (const c of this.cars) {
       const g = D.vehicleGeo(c.len);
@@ -203,6 +204,13 @@ export class Game {
     const b = this.bg.getContext('2d');
     b.setTransform(dpr, 0, 0, dpr, 0, 0);
     paintScenery(b, this.L, this.level, this.levelIndex + 1, this.theme, this.puddles);
+  }
+
+  /** The player's "Bigger passengers" switch. */
+  setBigPeople(on) {
+    if (this.bigPeople === !!on) return;
+    this.bigPeople = !!on;
+    if (this.level) this.relayout(false);
   }
 
   /** Call when web fonts have finished loading so painted labels use them. */
@@ -697,7 +705,7 @@ export class Game {
     }
 
     // Queue shuffles forward.
-    const walk = 7.5 * u * dt;
+    const walk = 7.5 * L.q * dt;
     for (let i = this.queueHead; i < this.people.length; i++) {
       const p = this.people[i];
       const target = (i - this.queueHead) * L.spacing;
@@ -1276,10 +1284,10 @@ export class Game {
       if (p.x > this.vw + u) continue;
       let air = 0, mood = '';
       let px = p.x;
-      if (p.moving) air = Math.abs(Math.sin(time * 17 + p.look.phase * 6.28)) * 0.09 * u;
+      if (p.moving) air = Math.abs(Math.sin(time * 17 + p.look.phase * 6.28)) * 0.09 * L.q;
       else if (i === this.queueHead) {
         if (failing) { mood = 'cross'; px += Math.sin(time * 40) * 0.02 * u; }
-        else if (p.idle > 0.6) air = Math.abs(Math.sin((p.idle - 0.6) * 5.5)) * 0.1 * u;
+        else if (p.idle > 0.6) air = Math.abs(Math.sin((p.idle - 0.6) * 5.5)) * 0.1 * L.q;
       } else if (failing && i < this.queueHead + 5) mood = 'cross';
       const breathe = 1 + 0.03 * Math.sin(time * 2.4 + p.look.phase * 6.28);
       if (p.hidden && !mood) {

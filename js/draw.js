@@ -22,14 +22,16 @@ function makePal(base, name) {
   };
 }
 
+// Chosen to stay apart at small sizes: the three warm colours differ in lightness as well as hue
+// (deep red, mid orange, pale yellow), and the same goes for blue, purple and cyan.
 export const PALETTE = {
-  r: makePal('#f24a55', 'Red'),
-  b: makePal('#3d7df6', 'Blue'),
-  y: makePal('#ffcb2e', 'Yellow'),
-  g: makePal('#3ec56c', 'Green'),
-  p: makePal('#a063f5', 'Purple'),
-  o: makePal('#ff8b2e', 'Orange'),
-  c: makePal('#2fd0e6', 'Cyan'),
+  r: makePal('#ea3b52', 'Red'),
+  b: makePal('#3a76f2', 'Blue'),
+  y: makePal('#ffd732', 'Yellow'),
+  g: makePal('#37bf66', 'Green'),
+  p: makePal('#a75cf0', 'Purple'),
+  o: makePal('#f6741e', 'Orange'),
+  c: makePal('#3fd6ee', 'Cyan'),
 };
 export const COVER = makePal('#aeb6c4', 'Mystery');
 /** How a passenger looks while their colour is still hidden. */

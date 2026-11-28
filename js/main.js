@@ -12,7 +12,7 @@ const params = new URLSearchParams(location.search);
 // Saved progress
 // ---------------------------------------------------------------------------------------------
 const SAVE_KEY = 'mind-the-jam-v1';
-const save = { unlocked: 1, stars: [], sfx: true, music: true, seen: {} };
+const save = { unlocked: 1, stars: [], sfx: true, music: true, big: false, seen: {} };
 try {
   Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'));
 } catch { /* private mode, or corrupt data: start afresh */ }
@@ -95,6 +95,7 @@ function fit() {
   }
   game.resize(vw, vh, dpr);
 }
+game.bigPeople = !!save.big;
 window.addEventListener('resize', fit);
 window.addEventListener('orientationchange', () => setTimeout(fit, 250));
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
@@ -497,6 +498,14 @@ document.addEventListener('pointerdown', (e) => {
 });
 $('opt-sfx').addEventListener('change', (e) => { save.sfx = e.target.checked; applySound(); audio.play('click'); });
 $('opt-music').addEventListener('change', (e) => { save.music = e.target.checked; applySound(); });
+// Kept per device, so a phone and a tablet can each have their own setting.
+$('opt-big').checked = !!save.big;
+$('opt-big').addEventListener('change', (e) => {
+  save.big = e.target.checked;
+  persist();
+  audio.play('click');
+  game.setBigPeople(save.big);
+});
 $('chip-sfx').addEventListener('click', () => { save.sfx = !save.sfx; applySound(); audio.play('click'); });
 $('chip-music').addEventListener('click', () => { save.music = !save.music; applySound(); });
 

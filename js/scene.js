@@ -107,7 +107,7 @@ export function mulberry32(a) {
   };
 }
 
-export function computeLayout(level, vw, vh, topPad, bottomPad) {
+export function computeLayout(level, vw, vh, topPad, bottomPad, big = false) {
   const W = level.w, H = level.h, B = level.bays;
   const ringW = Math.max(W + 2 * M.side, B * M.bayW + 0.7);
   const totalW = ringW + 2 * M.marginX;
@@ -116,15 +116,32 @@ export function computeLayout(level, vw, vh, topPad, bottomPad) {
   for (const v of level.vehicles) longest = Math.max(longest, v.len);
   for (const g of level.garages || []) for (const st of g.stock) longest = Math.max(longest, st.len);
   const bayD = longest >= 4 ? M.bayD + 1 : M.bayD;
-  const totalH = M.pave + M.street + bayD + M.top + H + M.bottom + M.marginB;
+  // Everything below the pavement, in cells.
+  const rest = M.street + bayD + M.top + H + M.bottom + M.marginB;
   const availH = vh - topPad - bottomPad;
-  // Capped so that the small early lots are not drawn enormous next to the big late ones.
-  const u = Math.max(12, Math.min(vw / totalW, availH / totalH, 46));
+  // On a phone the cell size is capped so the small early lots are not drawn enormous next to
+  // the big late ones. Tablets and desktops have the room, so there the board fills the screen.
+  const wide = vw >= 600;
+  const cap = wide ? 80 : 46;
+  // Passengers: on a phone they scale with the cells. On bigger screens they also get a
+  // comfortable minimum size of their own, and the pavement grows to fit them. `big` is the
+  // player's "Bigger passengers" switch.
+  const k = big ? 1.35 : 1;
+  const minPr = wide ? Math.min(15, vw * 0.0175, vh * 0.013) * k : 0;
+  let u = Math.min(vw / totalW, availH / (rest + M.pave * k), cap);
+  let pr = 0.18 * u * k;
+  if (pr < minPr) {
+    pr = minPr;
+    u = Math.min(vw / totalW, (availH - (M.pave / 0.18) * pr) / rest, cap);
+  }
+  u = Math.max(12, u);
+  const q = pr / 0.18; // the queue's own unit: what a cell would be if passengers scaled with it
+  const paveH = M.pave * q;
   const cx = vw / 2;
-  const y0 = topPad + Math.max(0, (availH - totalH * u) * 0.4);
-  const L = { u, vw, vh, W, H, B, cx, bayD };
+  const y0 = topPad + Math.max(0, (availH - paveH - rest * u) * 0.4);
+  const L = { u, q, vw, vh, W, H, B, cx, bayD };
   L.paveY0 = y0;
-  L.paveY1 = y0 + M.pave * u;
+  L.paveY1 = y0 + paveH;
   L.streetY0 = L.paveY1;
   L.streetY1 = L.streetY0 + M.street * u;
   L.yS = (L.streetY0 + L.streetY1) / 2;
@@ -146,15 +163,19 @@ export function computeLayout(level, vw, vh, topPad, bottomPad) {
   L.bays = [];
   for (let i = 0; i < B; i++) L.bays.push({ x: cx + (i - (B - 1) / 2) * M.bayW * u });
   // Queue: front at the right-hand end of the kerbside row, snaking back along a second row.
-  L.qYA = L.paveY1 - 0.4 * u;
-  L.qYB = L.qYA - 0.82 * u;
+  L.qYA = L.paveY1 - 0.4 * q;
+  L.qYB = L.qYA - 0.82 * q;
+  L.spacing = 0.55 * q;
+  L.personR = pr;
   L.qXF = L.ringX1 - 0.5 * u;
   L.qXL = L.ringX0 + 0.6 * u;
+  // With bigger passengers the kerbside row would hold too few of them, so where the screen is
+  // wider than the car park the row runs on to the left.
+  const further = Math.max(0.85 * q, L.qXF - 14 * L.spacing);
+  if (further < L.qXL) L.qXL = further;
   L.qR = (L.qYA - L.qYB) / 2;
   L.qLA = L.qXF - L.qXL;
   L.qArc = Math.PI * L.qR;
-  L.spacing = 0.55 * u;
-  L.personR = 0.18 * u;
   return L;
 }
 
@@ -292,35 +313,36 @@ export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
   ctx.fillStyle = 'rgba(60,50,40,0.18)';
   ctx.fillRect(0, L.paveY0, vw, 0.05 * u);
 
-  // queue lane
-  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-  ctx.lineWidth = 0.5 * u;
+  // queue lane: a slightly darker strip, so pale colours such as yellow stand out on it
+  const q = L.q;
+  ctx.strokeStyle = 'rgba(92,100,128,0.2)';
+  ctx.lineWidth = 0.56 * q;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(vw + u, L.qYB);
+  ctx.moveTo(vw + q, L.qYB);
   ctx.lineTo(L.qXL, L.qYB);
   ctx.arc(L.qXL, (L.qYA + L.qYB) / 2, L.qR, -Math.PI / 2, Math.PI / 2, true);
   ctx.lineTo(L.qXF, L.qYA);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(150,135,105,0.3)';
-  ctx.lineWidth = Math.max(1, 0.035 * u);
-  for (let x = L.qXL + 0.5 * u; x < vw; x += 1.1 * u) {
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = Math.max(1, 0.035 * q);
+  for (let x = L.qXL + 0.5 * q; x < vw; x += 1.1 * q) {
     ctx.beginPath();
-    ctx.moveTo(x + 0.08 * u, L.qYB - 0.1 * u); ctx.lineTo(x - 0.04 * u, L.qYB); ctx.lineTo(x + 0.08 * u, L.qYB + 0.1 * u);
+    ctx.moveTo(x + 0.08 * q, L.qYB - 0.1 * q); ctx.lineTo(x - 0.04 * q, L.qYB); ctx.lineTo(x + 0.08 * q, L.qYB + 0.1 * q);
     ctx.stroke();
   }
-  for (let x = L.qXL + 0.8 * u; x < L.qXF - 0.7 * u; x += 1.1 * u) {
+  for (let x = L.qXL + 0.8 * q; x < L.qXF - 0.7 * q; x += 1.1 * q) {
     ctx.beginPath();
-    ctx.moveTo(x - 0.08 * u, L.qYA - 0.1 * u); ctx.lineTo(x + 0.04 * u, L.qYA); ctx.lineTo(x - 0.08 * u, L.qYA + 0.1 * u);
+    ctx.moveTo(x - 0.08 * q, L.qYA - 0.1 * q); ctx.lineTo(x + 0.04 * q, L.qYA); ctx.lineTo(x - 0.08 * q, L.qYA + 0.1 * q);
     ctx.stroke();
   }
   // boarding spot
   ctx.fillStyle = 'rgba(255,196,0,0.35)';
-  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * u, 0, 6.2832); ctx.fill();
+  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * q, 0, 6.2832); ctx.fill();
   ctx.strokeStyle = '#ffc400';
-  ctx.lineWidth = 0.06 * u;
-  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * u, 0, 6.2832); ctx.stroke();
+  ctx.lineWidth = 0.06 * q;
+  ctx.beginPath(); ctx.arc(L.qXF, L.qYA, 0.3 * q, 0, 6.2832); ctx.stroke();
 
   // --- street markings ---
   ctx.fillStyle = 'rgba(255,255,255,0.32)';
@@ -434,7 +456,7 @@ export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
   D.drawLamp(ctx, L.ringX1 - 0.1 * u, L.paveY0 + 0.5 * u, u);
   D.drawBench(ctx, L.cx, L.paveY0 + 0.52 * u, u);
   // Kept short so it never hides anyone standing in the back row.
-  D.drawBusStopSign(ctx, Math.min(L.qXF + 0.64 * u, vw - 0.24 * u), L.qYA + 0.2 * u, u * 0.7);
+  D.drawBusStopSign(ctx, Math.min(L.qXF + 0.64 * L.q, vw - 0.24 * L.q), L.qYA + 0.2 * L.q, L.q * 0.7);
 
   // Overcast light on the scenery only: vehicles and passengers keep their full colour, so the
   // puzzle stays just as readable in a storm.

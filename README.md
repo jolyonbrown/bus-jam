@@ -33,6 +33,8 @@ nothing to board, you are jammed.
   and puddles, summer butterflies and sunglasses, thunderstorms, gusty autumn days with leaves
   blowing about, snow and blizzards with scarves
 - Sound effects and music synthesised in the browser, with separate toggles
+- Sized for the screen: compact on a phone, larger pieces and passengers on tablets and desktops,
+  with a "Bigger passengers" switch in the menu for anyone who wants more
 - Progress saved in the browser
 
 Handy URL switches: `?unlock` opens every level, `?level=7` jumps straight to a level.
