@@ -84,11 +84,19 @@ let toastTimer = 0;
 function toast(html, ms = 4200) {
   const t = $('toast');
   t.innerHTML = html;
+  t.dataset.sticky = ms ? '0' : '1';
   t.classList.add('show');
   clearTimeout(toastTimer);
   if (ms) toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 function hideToast() { clearTimeout(toastTimer); $('toast').classList.remove('show'); }
+// Tips never block the board: tapping where one sits plays through it and tidies it away.
+$('scene').addEventListener('pointerdown', (e) => {
+  const t = $('toast');
+  if (!t.classList.contains('show') || t.dataset.sticky === '1') return;
+  const r = t.getBoundingClientRect();
+  if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top - 10 && e.clientY <= r.bottom) hideToast();
+});
 
 // ---------------------------------------------------------------------------------------------
 // Screens
@@ -214,7 +222,7 @@ function onEvent(type) {
   if (type === 'reveal' && !save.seen.reveal) {
     save.seen.reveal = true;
     persist();
-    toast('The cover is off! Now you know who it is for.', 3500);
+    toast('The cover is off! Now you know who it is for.', 2600);
   }
 }
 

@@ -8,6 +8,43 @@ export const M = {
   marginX: 0.35, marginB: 0.35, bayW: 1.08, lane: 0.37,
 };
 
+// The town moves through the seasons as the levels go by (three levels each).
+export const THEMES = [
+  {
+    name: 'spring', grass: '#8fd273', stripe: 'rgba(255,255,255,0.05)',
+    blots: ['rgba(40,120,60,0.06)', 'rgba(250,255,170,0.07)'], tuft: 'rgba(46,130,62,0.5)',
+    flowers: ['#ffffff', '#fff1a3', '#ffc2dc', '#ffffff'], flowerRate: 0.55,
+    trees: [['#256f3a', '#318a48', '#42a659', '#62c273'], ['#1f7a48', '#2a9457', '#39ad66', '#55c67c'], ['#d6779c', '#e891b1', '#f5acc6', '#ffcbdd']],
+    bushes: [['#2b7f52', '#3a9a64', '#56b87d'], ['#2f8f47', '#43aa5c', '#63c577']],
+    ambient: 'petal',
+  },
+  {
+    name: 'summer', grass: '#7dcb5b', stripe: 'rgba(255,255,200,0.07)',
+    blots: ['rgba(30,110,50,0.07)', 'rgba(255,255,140,0.09)'], tuft: 'rgba(40,120,50,0.5)',
+    flowers: ['#ffffff', '#ffe36e', '#ff9db6', '#b9a2ff', '#ff8f6b'], flowerRate: 0.7,
+    trees: [['#1d6b34', '#27853f', '#35a04d', '#50bd66'], ['#3a8a2c', '#4ea33a', '#69bd4b', '#8bd565'], ['#17705a', '#208a6d', '#2ea683', '#49c29c']],
+    bushes: [['#267a44', '#339555', '#4eb46f'], ['#3f8f2f', '#57aa40', '#78c75a']],
+    ambient: 'butterfly',
+  },
+  {
+    name: 'autumn', grass: '#b6c467', stripe: 'rgba(255,240,180,0.07)',
+    blots: ['rgba(150,110,30,0.08)', 'rgba(255,230,140,0.1)'], tuft: 'rgba(130,120,40,0.5)',
+    flowers: ['#e8873a', '#d1622f', '#f1c14a', '#b5472a'], flowerRate: 0.5, litter: true,
+    trees: [['#a8432a', '#c85b2d', '#e17c36', '#f3a048'], ['#8f3626', '#ad4529', '#cc5f2c', '#e37f38'], ['#bf8b24', '#d7a632', '#ebc146', '#f8da6c']],
+    bushes: [['#7f6a2b', '#9a8437', '#b9a34a'], ['#9a4d2a', '#b96633', '#d58543']],
+    ambient: 'leaf',
+  },
+  {
+    name: 'winter', grass: '#e9f1f8', stripe: 'rgba(255,255,255,0.35)',
+    blots: ['rgba(120,160,200,0.1)', 'rgba(255,255,255,0.55)'], tuft: 'rgba(110,130,150,0.45)',
+    flowers: [], flowerRate: 0,
+    trees: [['#1d5a44', '#27705a', '#dbe8f1', '#ffffff'], ['#234f5a', '#2f6672', '#d5e4ee', '#ffffff'], ['#1f6140', '#2a7a52', '#e3eef5', '#ffffff']],
+    bushes: [['#2a6b55', '#cfdfe9', '#ffffff'], ['#31705f', '#d8e6ef', '#ffffff']],
+    ambient: 'snow',
+  },
+];
+export function themeFor(levelIndex) { return THEMES[Math.floor(levelIndex / 3) % THEMES.length]; }
+
 export function mulberry32(a) {
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -90,14 +127,14 @@ function arrowMark(ctx, x, y, ang, s) {
   ctx.restore();
 }
 
-export function paintScenery(ctx, L, level, seed) {
+export function paintScenery(ctx, L, level, seed, theme) {
   const { u, vw, vh } = L;
   const rand = mulberry32(seed * 7919 + 13);
 
   // --- grass ---
-  ctx.fillStyle = '#8fd273';
+  ctx.fillStyle = theme.grass;
   ctx.fillRect(0, 0, vw, vh);
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillStyle = theme.stripe;
   const band = 1.6 * u;
   for (let x = -vh; x < vw + band; x += band * 2) {
     ctx.beginPath();
@@ -107,7 +144,7 @@ export function paintScenery(ctx, L, level, seed) {
   }
   const blots = Math.round((vw * vh) / (u * u * 9));
   for (let i = 0; i < blots; i++) {
-    ctx.fillStyle = rand() < 0.5 ? 'rgba(40,120,60,0.06)' : 'rgba(250,255,170,0.07)';
+    ctx.fillStyle = theme.blots[rand() < 0.5 ? 0 : 1];
     ctx.beginPath();
     ctx.ellipse(rand() * vw, rand() * vh, (0.6 + rand() * 1.8) * u, (0.3 + rand() * 0.8) * u, rand() * 3, 0, 6.2832);
     ctx.fill();
@@ -116,9 +153,10 @@ export function paintScenery(ctx, L, level, seed) {
   for (let i = 0; i < flowers; i++) {
     const x = rand() * vw, y = rand() * vh;
     const t = rand();
-    if (t < 0.45) {
+    const pickCol = rand();
+    if (t >= theme.flowerRate) {
       // grass tuft
-      ctx.strokeStyle = 'rgba(46,130,62,0.5)';
+      ctx.strokeStyle = theme.tuft;
       ctx.lineWidth = Math.max(1, u * 0.03);
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -126,8 +164,14 @@ export function paintScenery(ctx, L, level, seed) {
       ctx.moveTo(x, y); ctx.lineTo(x, y - u * 0.14);
       ctx.moveTo(x + u * 0.06, y); ctx.lineTo(x + u * 0.09, y - u * 0.1);
       ctx.stroke();
+    } else if (theme.litter) {
+      // fallen leaf
+      ctx.fillStyle = theme.flowers[Math.floor(pickCol * theme.flowers.length)];
+      ctx.beginPath();
+      ctx.ellipse(x, y, u * 0.07, u * 0.035, pickCol * 6, 0, 6.2832);
+      ctx.fill();
     } else {
-      ctx.fillStyle = ['#ffffff', '#fff1a3', '#ffc2dc', '#ffffff'][Math.floor(rand() * 4)];
+      ctx.fillStyle = theme.flowers[Math.floor(pickCol * theme.flowers.length)];
       const pr = u * 0.035;
       for (let k = 0; k < 4; k++) {
         ctx.beginPath();
@@ -278,7 +322,7 @@ export function paintScenery(ctx, L, level, seed) {
 
   // --- hedge and street furniture behind the queue ---
   for (let x = (L.cx % (0.85 * u)) - u; x < vw + u; x += 0.85 * u) {
-    D.drawBush(ctx, x + (rand() - 0.5) * 0.2 * u, L.paveY0 - 0.02 * u + (rand() - 0.5) * 0.08 * u, (0.42 + rand() * 0.1) * u, rand() < 0.5 ? 1 : 0);
+    D.drawBush(ctx, x + (rand() - 0.5) * 0.2 * u, L.paveY0 - 0.02 * u + (rand() - 0.5) * 0.08 * u, (0.42 + rand() * 0.1) * u, theme.bushes[rand() < 0.5 ? 1 : 0]);
   }
   D.drawLamp(ctx, L.ringX0 + 0.1 * u, L.paveY0 + 0.5 * u, u);
   D.drawLamp(ctx, L.ringX1 - 0.1 * u, L.paveY0 + 0.5 * u, u);

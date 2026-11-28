@@ -6,7 +6,7 @@
 
 import { Sim, solve, vehicleCells } from './sim.js';
 import * as D from './draw.js';
-import { computeLayout, paintScenery, makeProps, queuePos, cellCenter, M } from './scene.js';
+import { computeLayout, paintScenery, makeProps, queuePos, cellCenter, themeFor, M } from './scene.js';
 
 const DIR_ANG = { E: 0, S: Math.PI / 2, W: Math.PI, N: -Math.PI / 2 };
 const DIR_VEC = { E: [1, 0], S: [0, 1], W: [-1, 0], N: [0, -1] };
@@ -90,6 +90,7 @@ export class Game {
     this.levelIndex = opts.index ?? 0;
     this.attract = !!opts.attract;
     this.sim = new Sim(level);
+    this.theme = themeFor(this.levelIndex);
     this.fifo = [];
     this.flights = [];
     this.parts = [];
@@ -156,6 +157,7 @@ export class Game {
     for (const p of this.people) if (p.state === 'queue') p.d = (p.i - this.queueHead) * L.spacing;
     this.props = makeProps(L, this.levelIndex + 1);
     this.parts.length = 0;
+    this._initAmbient();
     this._paintBg();
   }
 
@@ -165,7 +167,7 @@ export class Game {
     this.bg.height = Math.round(vh * dpr);
     const b = this.bg.getContext('2d');
     b.setTransform(dpr, 0, 0, dpr, 0, 0);
-    paintScenery(b, this.L, this.level, this.levelIndex + 1);
+    paintScenery(b, this.L, this.level, this.levelIndex + 1, this.theme);
   }
 
   /** Call when web fonts have finished loading so painted labels use them. */
@@ -468,6 +470,8 @@ export class Game {
       p.x = q.x; p.y = q.y;
     }
 
+    if (!this.quiet) this._updateAmbient(dt);
+
     // Particles
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i];
@@ -639,6 +643,85 @@ export class Game {
   }
 
   // -------------------------------------------------------------------------------------------
+  // Weather: petals, butterflies, leaves or snow drifting over the scene, depending on season.
+  // -------------------------------------------------------------------------------------------
+  _initAmbient() {
+    const kind = this.theme.ambient;
+    const area = (this.vw * this.vh) / (390 * 844);
+    const n = Math.round({ petal: 12, butterfly: 3, leaf: 14, snow: 46 }[kind] * Math.min(3, Math.max(1, area)));
+    this.ambient = [];
+    for (let i = 0; i < n; i++) {
+      this.ambient.push({
+        x: Math.random() * this.vw, y: Math.random() * this.vh, z: 0.6 + Math.random() * 0.8,
+        ph: Math.random() * 6.28, rot: Math.random() * 6.28, tint: Math.floor(Math.random() * 4),
+        tx: Math.random() * this.vw, ty: Math.random() * this.vh,
+      });
+    }
+  }
+
+  _updateAmbient(dt) {
+    const kind = this.theme.ambient, { vw, vh } = this, t = this.time;
+    for (const a of this.ambient) {
+      if (kind === 'butterfly') {
+        // Wander towards a target, pick a new one on arrival.
+        const dx = a.tx - a.x, dy = a.ty - a.y, d = Math.hypot(dx, dy);
+        if (d < 12) { a.tx = Math.random() * vw; a.ty = Math.random() * vh; }
+        else {
+          a.x += (dx / d) * 46 * dt + Math.sin(t * 3 + a.ph) * 22 * dt;
+          a.y += (dy / d) * 46 * dt + Math.cos(t * 4.3 + a.ph) * 26 * dt;
+        }
+        continue;
+      }
+      const fall = kind === 'snow' ? 42 : kind === 'leaf' ? 34 : 24;
+      a.y += fall * a.z * dt;
+      a.x += (Math.sin(t * (kind === 'snow' ? 0.9 : 1.6) + a.ph) * 22 + (kind === 'snow' ? 6 : 14)) * a.z * dt;
+      a.rot += (kind === 'snow' ? 0 : 1.6 + a.z) * dt;
+      if (a.y > vh + 12) { a.y = -12; a.x = Math.random() * vw; }
+      if (a.x > vw + 12) a.x = -12;
+    }
+  }
+
+  _drawAmbient(ctx) {
+    const kind = this.theme.ambient, t = this.time;
+    for (const a of this.ambient) {
+      if (kind === 'snow') {
+        ctx.fillStyle = `rgba(255,255,255,${0.55 + a.z * 0.3})`;
+        ctx.beginPath(); ctx.arc(a.x, a.y, 1.3 + a.z * 1.5, 0, 6.2832); ctx.fill();
+      } else if (kind === 'butterfly') {
+        const flap = Math.abs(Math.sin(t * 13 + a.ph));
+        ctx.save();
+        ctx.translate(a.x, a.y);
+        ctx.fillStyle = 'rgba(10,14,30,0.12)';
+        ctx.beginPath(); ctx.ellipse(4, 14, 5, 2.5, 0, 0, 6.2832); ctx.fill();
+        ctx.rotate(Math.sin(t * 1.3 + a.ph) * 0.5);
+        ctx.fillStyle = ['#ffd54a', '#ffffff', '#ff9ac0', '#9fd0ff'][a.tint];
+        for (const side of [-1, 1]) {
+          ctx.beginPath(); ctx.ellipse(side * 4.2 * (0.25 + 0.75 * flap), -1.5, 4.2 * (0.25 + 0.75 * flap), 4.6, 0, 0, 6.2832); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(side * 3 * (0.25 + 0.75 * flap), 3, 3 * (0.25 + 0.75 * flap), 3, 0, 0, 6.2832); ctx.fill();
+        }
+        ctx.fillStyle = '#3a3142';
+        ctx.fillRect(-0.8, -4, 1.6, 8.5);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(a.x, a.y);
+        ctx.rotate(a.rot);
+        ctx.scale(1, 0.45 + 0.55 * Math.abs(Math.cos(a.rot * 1.3)));
+        if (kind === 'petal') {
+          ctx.fillStyle = a.tint % 2 ? 'rgba(255,196,220,0.9)' : 'rgba(255,255,255,0.9)';
+          ctx.beginPath(); ctx.ellipse(0, 0, 3.4 * a.z, 2.1 * a.z, 0, 0, 6.2832); ctx.fill();
+        } else {
+          ctx.fillStyle = ['#e17c36', '#c85b2d', '#ebc146', '#ad4529'][a.tint];
+          ctx.beginPath();
+          ctx.moveTo(-5 * a.z, 0); ctx.quadraticCurveTo(0, -4 * a.z, 5 * a.z, 0); ctx.quadraticCurveTo(0, 4 * a.z, -5 * a.z, 0);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
   // Particles
   // -------------------------------------------------------------------------------------------
   _puff(x, y, size, life) {
@@ -734,7 +817,7 @@ export class Game {
         if (failing) { mood = 'cross'; px += Math.sin(time * 40) * 0.02 * u; }
         else if (p.idle > 0.6) air = Math.abs(Math.sin((p.idle - 0.6) * 5.5)) * 0.1 * u;
       } else if (failing && i < this.queueHead + 5) mood = 'cross';
-      D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: i === this.queueHead ? 1.1 : 1 });
+      D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: i === this.queueHead ? 1.1 : 1, squash: 1 + 0.03 * Math.sin(time * 2.4 + p.look.phase * 6.28) });
     }
     if (failing && this.queueHead < this.people.length) {
       const p = this.people[this.queueHead];
@@ -786,8 +869,8 @@ export class Game {
 
     // --- greenery ---
     for (const p of this.props) {
-      if (p.kind === 'tree') D.drawTree(ctx, p.x, p.y, p.size, Math.sin(time * 1.1 + p.phase) * p.size * 0.035, p.tone);
-      else D.drawBush(ctx, p.x, p.y, p.size, p.tone % 2);
+      if (p.kind === 'tree') D.drawTree(ctx, p.x, p.y, p.size, Math.sin(time * 1.1 + p.phase) * p.size * 0.035, this.theme.trees[p.tone]);
+      else D.drawBush(ctx, p.x, p.y, p.size, this.theme.bushes[p.tone % 2]);
     }
 
     // --- passengers in mid-air ---
@@ -833,6 +916,8 @@ export class Game {
         ctx.globalAlpha = 1;
       }
     }
+
+    this._drawAmbient(ctx);
 
     // --- hint pointer ---
     if (this.pointerId >= 0) {

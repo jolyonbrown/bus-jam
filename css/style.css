@@ -333,3 +333,31 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 @media (prefers-reduced-motion: reduce) {
   #mascots, .logo-main b { animation: none; }
 }
+
+/* ---------- phones held sideways: the board needs the height ---------- */
+#rotate { display: none; }
+@media (orientation: landscape) and (max-height: 440px) {
+  #rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: var(--navy);
+    color: #fff;
+    font-size: 20px;
+    font-weight: 500;
+  }
+  #rotate p { margin: 0; }
+  #rotate .phone {
+    width: 46px;
+    height: 78px;
+    border: 4px solid #fff;
+    border-radius: 10px;
+    animation: turn 2.2s ease-in-out infinite;
+  }
+}
+@keyframes turn { 0%, 20% { transform: rotate(90deg); } 60%, 100% { transform: rotate(0); } }

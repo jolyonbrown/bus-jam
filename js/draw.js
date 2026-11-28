@@ -419,17 +419,14 @@ export function drawBarrier(ctx, x, y, u) {
   ctx.beginPath(); ctx.arc(x - u * 0.02, y - u * 0.44, u * 0.03, 0, 6.2832); ctx.fill();
 }
 
-export function drawTree(ctx, x, y, s, sway, tone) {
-  const greens = tone === 1
-    ? ['#1f7a48', '#2a9457', '#39ad66', '#55c67c']
-    : tone === 2 ? ['#3a8a2c', '#4ea33a', '#69bd4b', '#8bd565'] : ['#256f3a', '#318a48', '#42a659', '#62c273'];
+export function drawTree(ctx, x, y, s, sway, shades) {
   ctx.fillStyle = 'rgba(10,14,30,0.2)';
   ctx.beginPath(); ctx.ellipse(x + s * 0.18, y + s * 0.2, s * 0.95, s * 0.6, 0, 0, 6.2832); ctx.fill();
   ctx.fillStyle = '#7a5233';
   rr(ctx, x - s * 0.11, y - s * 0.5, s * 0.22, s * 0.6, s * 0.08); ctx.fill();
   const blobs = [[-0.42, 0.05, 0.56], [0.42, 0.02, 0.56], [0, -0.3, 0.62], [0, 0.18, 0.56]];
   for (let k = 0; k < 4; k++) {
-    ctx.fillStyle = greens[k];
+    ctx.fillStyle = shades[k];
     for (const [bx, by, br] of blobs) {
       ctx.beginPath();
       ctx.arc(x + bx * s * (1 - k * 0.12) + sway * (k + 1) * 0.35, y - s * 0.75 + by * s - k * s * 0.2, br * s * (1 - k * 0.16), 0, 6.2832);
@@ -438,13 +435,12 @@ export function drawTree(ctx, x, y, s, sway, tone) {
   }
 }
 
-export function drawBush(ctx, x, y, s, tone) {
-  const greens = tone ? ['#2f8f47', '#43aa5c', '#63c577'] : ['#2b7f52', '#3a9a64', '#56b87d'];
+export function drawBush(ctx, x, y, s, shades) {
   ctx.fillStyle = 'rgba(10,14,30,0.18)';
   ctx.beginPath(); ctx.ellipse(x + s * 0.1, y + s * 0.18, s * 0.9, s * 0.42, 0, 0, 6.2832); ctx.fill();
   const blobs = [[-0.45, 0, 0.42], [0.45, 0.02, 0.4], [0, -0.1, 0.52]];
   for (let k = 0; k < 3; k++) {
-    ctx.fillStyle = greens[k];
+    ctx.fillStyle = shades[k];
     for (const [bx, by, br] of blobs) {
       ctx.beginPath();
       ctx.arc(x + bx * s, y + by * s - s * 0.1 - k * s * 0.16, br * s * (1 - k * 0.15), 0, 6.2832);
