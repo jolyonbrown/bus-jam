@@ -275,12 +275,14 @@ export function makeLook(i) {
     hair: HAIRS[(h >>> 5) % HAIRS.length],
     style: (h >>> 10) % 5 % 4,
     phase: ((h >>> 14) % 100) / 100,
+    shades: (h >>> 21) % 100 < 40, // wears sunglasses when the sun is out
   };
 }
 
 /**
  * Draw a passenger standing at (x, y) (feet position). r is the body radius in pixels.
- * o: { pal, look, air (height above ground in px), squash, scale, mood }
+ * o: { pal, look, air (height above ground in px), squash, scale, mood, wear }
+ * wear dresses them for the weather: 'umbrella', 'scarf' or 'shades'.
  */
 export function drawPerson(ctx, x, y, r, o) {
   const scale = o.scale ?? 1;
@@ -345,6 +347,7 @@ export function drawPerson(ctx, x, y, r, o) {
     ctx.fill();
     if (st === 2) { ctx.beginPath(); ctx.arc(0, hy - hr * 1.08, hr * 0.4, 0, 6.2832); ctx.fill(); }
   }
+  const ey = hy + hr * 0.3;
   if (o.hidden) {
     // Colour under wraps: just a question mark where the face would be.
     ctx.fillStyle = '#4c566b';
@@ -352,30 +355,81 @@ export function drawPerson(ctx, x, y, r, o) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('?', 0, hy + hr * 0.12);
-    ctx.restore();
-    return;
-  }
-  // Face
-  const ey = hy + hr * 0.3;
-  ctx.fillStyle = '#2a2233';
-  ctx.strokeStyle = '#2a2233';
-  ctx.lineWidth = Math.max(0.8, hr * 0.13);
-  ctx.lineCap = 'round';
-  if (o.mood === 'cross') {
-    ctx.beginPath();
-    ctx.moveTo(-hr * 0.56, ey - hr * 0.22); ctx.lineTo(-hr * 0.2, ey - hr * 0.06);
-    ctx.moveTo(hr * 0.56, ey - hr * 0.22); ctx.lineTo(hr * 0.2, ey - hr * 0.06);
-    ctx.stroke();
-    ctx.beginPath(); ctx.arc(-hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
-    ctx.beginPath(); ctx.arc(hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
-    ctx.beginPath(); ctx.arc(0, ey + hr * 0.62, hr * 0.2, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
   } else {
-    ctx.beginPath(); ctx.arc(-hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
-    ctx.beginPath(); ctx.arc(hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
-    ctx.fillStyle = 'rgba(255,120,130,0.4)';
-    ctx.beginPath(); ctx.arc(-hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
-    ctx.beginPath(); ctx.arc(hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
-    if (up) { ctx.beginPath(); ctx.arc(0, ey + hr * 0.18, hr * 0.24, Math.PI * 0.12, Math.PI * 0.88); ctx.stroke(); }
+    ctx.fillStyle = '#2a2233';
+    ctx.strokeStyle = '#2a2233';
+    ctx.lineWidth = Math.max(0.8, hr * 0.13);
+    ctx.lineCap = 'round';
+    if (o.mood === 'cross') {
+      ctx.beginPath();
+      ctx.moveTo(-hr * 0.56, ey - hr * 0.22); ctx.lineTo(-hr * 0.2, ey - hr * 0.06);
+      ctx.moveTo(hr * 0.56, ey - hr * 0.22); ctx.lineTo(hr * 0.2, ey - hr * 0.06);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(-hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(hr * 0.36, ey + hr * 0.08, hr * 0.11, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, ey + hr * 0.62, hr * 0.2, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+    } else {
+      if (o.wear === 'shades' && look.shades) {
+        // Sunglasses
+        rr(ctx, -hr * 0.66, ey - hr * 0.2, hr * 0.56, hr * 0.4, hr * 0.14); ctx.fill();
+        rr(ctx, hr * 0.1, ey - hr * 0.2, hr * 0.56, hr * 0.4, hr * 0.14); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-hr * 0.12, ey - hr * 0.06); ctx.lineTo(hr * 0.12, ey - hr * 0.06); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        rr(ctx, -hr * 0.58, ey - hr * 0.14, hr * 0.2, hr * 0.1, hr * 0.05); ctx.fill();
+        rr(ctx, hr * 0.18, ey - hr * 0.14, hr * 0.2, hr * 0.1, hr * 0.05); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(-hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
+        ctx.beginPath(); ctx.arc(hr * 0.36, ey, hr * 0.13, 0, 6.2832); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255,120,130,0.4)';
+      ctx.beginPath(); ctx.arc(-hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.arc(hr * 0.62, ey + hr * 0.3, hr * 0.17, 0, 6.2832); ctx.fill();
+      if (up) { ctx.strokeStyle = '#2a2233'; ctx.beginPath(); ctx.arc(0, ey + hr * 0.18, hr * 0.24, Math.PI * 0.12, Math.PI * 0.88); ctx.stroke(); }
+    }
+  }
+
+  if (o.wear === 'scarf') {
+    // A cream scarf, striped in the passenger's own colour so it never muddies who they are.
+    ctx.fillStyle = '#fff3dc';
+    rr(ctx, -r * 0.84, -r * 1.2, r * 1.68, r * 0.42, r * 0.2); ctx.fill();
+    rr(ctx, r * 0.18, -r * 1.02, r * 0.44, r * 0.86, r * 0.14); ctx.fill();
+    ctx.fillStyle = pal.deep;
+    ctx.fillRect(r * 0.18, -r * 0.52, r * 0.44, r * 0.1);
+    ctx.fillRect(r * 0.18, -r * 0.34, r * 0.44, r * 0.1);
+    ctx.fillStyle = 'rgba(120,90,50,0.18)';
+    ctx.fillRect(-r * 0.84, -r * 0.86, r * 1.68, r * 0.08);
+  } else if (o.wear === 'umbrella') {
+    // Umbrella in the passenger's colour: handle from the right hand, canopy over the head.
+    const cx = r * 0.42, cy = -r * 2.52, rx = r * 1.38, ry = r * 0.92;
+    ctx.strokeStyle = '#4a4152';
+    ctx.lineWidth = Math.max(1, r * 0.13);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(hx, hdy); ctx.lineTo(cx + r * 0.24, cy); ctx.stroke();
+    const canopy = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx - rx, cy);
+      ctx.ellipse(cx, cy, rx, ry, 0, Math.PI, 0);
+      // scalloped hem, right to left
+      for (let k = 3; k >= 0; k--) {
+        const x1 = cx - rx + (rx * 2 * (k + 1)) / 4, x0 = cx - rx + (rx * 2 * k) / 4;
+        ctx.quadraticCurveTo((x0 + x1) / 2, cy - r * 0.26, x0, cy);
+      }
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(10,14,30,0.16)';
+    ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.16, rx * 0.9, r * 0.2, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = pal.base;
+    canopy(); ctx.fill();
+    // lighter panel and ribs
+    ctx.save();
+    canopy(); ctx.clip();
+    ctx.fillStyle = pal.light;
+    ctx.beginPath(); ctx.ellipse(cx - rx * 0.5, cy, rx * 0.36, ry * 1.1, 0, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = pal.side;
+    ctx.beginPath(); ctx.ellipse(cx + rx * 0.62, cy, rx * 0.3, ry * 1.1, 0, 0, 6.2832); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = pal.deep;
+    ctx.beginPath(); ctx.arc(cx, cy - ry, r * 0.13, 0, 6.2832); ctx.fill();
   }
   ctx.restore();
 }

@@ -78,6 +78,7 @@ const game = new Game($('scene'), $('backdrop'), {
   onEnd,
   onProgress: (left) => { $('hud-left').textContent = left; },
   onHistory: (n) => { $('btn-undo').disabled = n === 0; },
+  onWeather: (kind) => audio.setAmbience(kind),
   onEvent,
 });
 
@@ -129,6 +130,7 @@ $('scene').addEventListener('pointerdown', (e) => {
 // ---------------------------------------------------------------------------------------------
 function setMode(m) {
   mode = m;
+  if (m !== 'play') audio.setAmbience(null);
   document.body.classList.toggle('menu', m !== 'play');
   $('title').hidden = m !== 'title';
   $('levels').hidden = m !== 'levels';

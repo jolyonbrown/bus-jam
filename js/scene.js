@@ -44,7 +44,59 @@ export const THEMES = [
     ambient: 'snow',
   },
 ];
-export function themeFor(levelIndex) { return THEMES[Math.floor(levelIndex / 3) % THEMES.length]; }
+// Weather sits on top of the season. `wear` is how the queue dresses for it.
+const WEATHER = {
+  clear: {},
+  rain: { ambient: 'rain', rain: 1, puddles: 1, wear: 'umbrella', sound: 'rain', tint: 'rgba(34,52,88,0.15)' },
+  storm: { ambient: 'rain', rain: 1.9, wind: 0.55, puddles: 1.6, wear: 'umbrella', sound: 'storm', lightning: true, tint: 'rgba(22,30,64,0.27)' },
+  windy: { wind: 1, sound: 'wind' },
+  snow: {},
+  blizzard: { snow: 2.4, wind: 0.8, sound: 'wind', tint: 'rgba(226,236,248,0.2)' },
+};
+// One entry per level; the seasons still turn every three levels.
+const FORECAST = [
+  'clear', 'clear', 'rain', /* summer */ 'clear', 'clear', 'storm', /* autumn */ 'clear', 'windy', 'rain', /* winter */ 'snow', 'snow', 'blizzard',
+  'clear', 'rain', 'storm', /* summer */ 'clear', 'clear', 'storm', /* autumn */ 'windy', 'rain', 'clear', /* winter */ 'snow', 'blizzard', 'snow',
+  'rain', 'clear', 'clear', /* summer */ 'clear', 'storm', 'clear', /* autumn */ 'windy', 'storm',
+];
+
+export function themeFor(levelIndex) {
+  const season = THEMES[Math.floor(levelIndex / 3) % THEMES.length];
+  const weather = FORECAST[levelIndex % FORECAST.length];
+  const wx = WEATHER[weather];
+  const wear = wx.wear || (season.name === 'winter' ? 'scarf' : season.name === 'summer' ? 'shades' : null);
+  // Even a calm autumn day has a breeze to move the leaves about.
+  const wind = wx.wind ?? (season.name === 'autumn' ? 0.4 : 0);
+  return { ...season, weather, rain: 0, snow: 1, ...wx, wind, wear, ambient: wx.ambient || season.ambient };
+}
+
+/** Where the puddles lie on a wet day: mostly on the roads, a couple on the pavement. */
+export function makePuddles(L, seed, amount) {
+  const { u, vw } = L;
+  const rand = mulberry32(seed * 3571 + 29);
+  const zones = [
+    [0, L.streetY0 + 0.2 * u, vw, L.streetY1 - 0.2 * u, 3],
+    [L.ringX0 + 0.3 * u, L.bayY1 + 0.2 * u, L.ringX1 - 0.3 * u, L.lotY - 0.2 * u, 3],
+    [L.ringX0 + 0.25 * u, L.lotY, L.lotX - 0.25 * u, L.lotY1, 2],
+    [L.lotX1 + 0.25 * u, L.lotY, L.ringX1 - 0.25 * u, L.lotY1, 2],
+    [L.lotX, L.lotY1 + 0.2 * u, L.lotX1, L.ringY1 - 0.25 * u, 2],
+    [0, L.paveY0 + 0.25 * u, vw, L.paveY0 + 0.7 * u, 2],
+  ];
+  const out = [];
+  for (const [x0, y0, x1, y1, n] of zones) {
+    if (x1 <= x0 || y1 <= y0) continue;
+    const want = Math.round(n * amount);
+    for (let i = 0, tries = 0; i < want && tries < 40; tries++) {
+      const rx = (0.28 + rand() * 0.34) * u;
+      const ry = Math.min(rx * (0.42 + rand() * 0.2), (y1 - y0) / 2);
+      const x = x0 + rx + rand() * Math.max(1, x1 - x0 - 2 * rx), y = y0 + ry + rand() * Math.max(1, y1 - y0 - 2 * ry);
+      if (out.some((p) => Math.abs(p.x - x) < p.rx + rx && Math.abs(p.y - y) < p.ry + ry + 0.1 * u)) continue;
+      out.push({ x, y, rx, ry, lobe: rand() * 6.28 });
+      i++;
+    }
+  }
+  return out;
+}
 
 export function mulberry32(a) {
   return () => {
@@ -134,7 +186,7 @@ function arrowMark(ctx, x, y, ang, s) {
   ctx.restore();
 }
 
-export function paintScenery(ctx, L, level, seed, theme) {
+export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
   const { u, vw, vh } = L;
   const rand = mulberry32(seed * 7919 + 13);
 
@@ -312,6 +364,25 @@ export function paintScenery(ctx, L, level, seed, theme) {
   arrowMark(ctx, L.lotX + 0.8 * u, L.yB, Math.PI, 0.26 * u);
   arrowMark(ctx, L.lotX1 - 0.8 * u, L.yB, 0, 0.26 * u);
 
+  // --- puddles ---
+  for (const p of puddles) {
+    const lx = p.x + Math.cos(p.lobe) * p.rx * 0.55, ly = p.y + Math.sin(p.lobe) * p.ry * 0.5;
+    const shape = (grow) => {
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.rx + grow, p.ry + grow, 0, 0, 6.2832);
+      ctx.ellipse(lx, ly, p.rx * 0.62 + grow, p.ry * 0.7 + grow, 0, 0, 6.2832);
+    };
+    ctx.fillStyle = 'rgba(20,28,50,0.22)';
+    shape(0.035 * u); ctx.fill();
+    ctx.fillStyle = 'rgba(134,170,214,0.5)';
+    shape(0); ctx.fill();
+    // a streak of reflected sky
+    ctx.fillStyle = 'rgba(225,238,255,0.4)';
+    ctx.beginPath();
+    ctx.ellipse(p.x - p.rx * 0.25, p.y - p.ry * 0.3, p.rx * 0.4, p.ry * 0.22, -0.2, 0, 6.2832);
+    ctx.fill();
+  }
+
   // --- the lot ---
   ctx.fillStyle = 'rgba(255,255,255,0.5)';
   D.rr(ctx, L.lotX - 0.05 * u, L.lotY - 0.05 * u, L.W * u + 0.1 * u, L.H * u + 0.1 * u, 0.2 * u);
@@ -364,6 +435,13 @@ export function paintScenery(ctx, L, level, seed, theme) {
   D.drawBench(ctx, L.cx, L.paveY0 + 0.52 * u, u);
   // Kept short so it never hides anyone standing in the back row.
   D.drawBusStopSign(ctx, Math.min(L.qXF + 0.64 * u, vw - 0.24 * u), L.qYA + 0.2 * u, u * 0.7);
+
+  // Overcast light on the scenery only: vehicles and passengers keep their full colour, so the
+  // puzzle stays just as readable in a storm.
+  if (theme.tint) {
+    ctx.fillStyle = theme.tint;
+    ctx.fillRect(0, 0, vw, vh);
+  }
 }
 
 /** Trees and bushes that live on the grass around the car park. */

@@ -29,7 +29,9 @@ nothing to board, you are jammed.
 - Undo: take back one move at a time, as far as you like, including straight from the "Jammed!"
   dialog
 - A hint button backed by a real solver. It will also tell you when a position can no longer be won
-- Four seasons of scenery, with petals, butterflies, falling leaves and snow
+- Four seasons of scenery and a different forecast on every level: spring showers with umbrellas
+  and puddles, summer butterflies and sunglasses, thunderstorms, gusty autumn days with leaves
+  blowing about, snow and blizzards with scarves
 - Sound effects and music synthesised in the browser, with separate toggles
 - Progress saved in the browser
 
@@ -49,7 +51,7 @@ python3 -m http.server 8080   # then open http://localhost:8080
 | --- | --- |
 | `js/sim.js` | The rules: who can move, who boards what, clamps, locks, garages, win/lose, plus the solver |
 | `js/game.js` | Animation, input and rendering of the board |
-| `js/scene.js` | Layout maths, seasonal themes and the static scenery |
+| `js/scene.js` | Layout maths, seasons, the per-level weather forecast and the static scenery |
 | `js/draw.js` | Vector art for vehicles, passengers and props |
 | `js/audio.js` | Web Audio sound effects and music |
 | `js/main.js` | Menus, HUD, tutorial tips, saved progress |

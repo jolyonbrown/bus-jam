@@ -6,7 +6,7 @@
 
 import { Sim, solve, vehicleCells } from './sim.js';
 import * as D from './draw.js';
-import { computeLayout, paintScenery, makeProps, queuePos, cellCenter, themeFor, M } from './scene.js';
+import { computeLayout, paintScenery, makeProps, makePuddles, queuePos, cellCenter, themeFor, M } from './scene.js';
 
 const DIR_ANG = { E: 0, S: Math.PI / 2, W: Math.PI, N: -Math.PI / 2 };
 const DIR_VEC = { E: [1, 0], S: [0, 1], W: [-1, 0], N: [0, -1] };
@@ -79,6 +79,8 @@ export class Game {
     this.running = false;
     this.quiet = false;
     this._frame = this._frame.bind(this);
+    // People who ask their device for less motion get thunder without the lightning flash.
+    this.calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._last = 0;
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('pointerdown', (e) => {
@@ -98,6 +100,8 @@ export class Game {
     this.attract = !!opts.attract;
     this.sim = new Sim(level);
     this.theme = themeFor(this.levelIndex);
+    this.wear = this.theme.wear;
+    if (this.hooks.onWeather && !this.attract) this.hooks.onWeather(this.theme.sound || null);
     // Bigger lots mean longer drives, so traffic moves faster to keep trips about as long.
     this.pace = Math.max(1, (level.w + level.h) / 15);
     this.fifo = [];
@@ -186,6 +190,7 @@ export class Game {
       if (p.state === 'queue') p.d = (p.i - this.queueHead) * L.spacing;
     }
     this.props = makeProps(L, this.levelIndex + 1);
+    this.puddles = this.theme.puddles ? makePuddles(L, this.levelIndex + 1, this.theme.puddles) : [];
     this.parts.length = 0;
     this._initAmbient();
     this._paintBg();
@@ -197,7 +202,7 @@ export class Game {
     this.bg.height = Math.round(vh * dpr);
     const b = this.bg.getContext('2d');
     b.setTransform(dpr, 0, 0, dpr, 0, 0);
-    paintScenery(b, this.L, this.level, this.levelIndex + 1, this.theme);
+    paintScenery(b, this.L, this.level, this.levelIndex + 1, this.theme, this.puddles);
   }
 
   /** Call when web fonts have finished loading so painted labels use them. */
@@ -841,6 +846,13 @@ export class Game {
           c.puffT = 0.05;
           this._puff(c.x - Math.cos(c.ang) * c.hl, c.y - Math.sin(c.ang) * c.hl - c.h * 0.2, 0.11 * u, 0.4);
         }
+      } else if (this.theme.rain && c.speed > 3 * u) {
+        // Spray off the wet road.
+        c.puffT -= dt;
+        if (c.puffT <= 0) {
+          c.puffT = 0.06;
+          this._puff(c.x - Math.cos(c.ang) * c.hl, c.y - Math.sin(c.ang) * c.hl, 0.07 * u, 0.28);
+        }
       }
       if (!holding && c.s >= c.path.total - 0.5) {
         c.state = 'docked';
@@ -901,12 +913,14 @@ export class Game {
   }
 
   // -------------------------------------------------------------------------------------------
-  // Weather: petals, butterflies, leaves or snow drifting over the scene, depending on season.
+  // Weather: petals, butterflies, blowing leaves, snow, rain with ripples, the odd thunderclap.
   // -------------------------------------------------------------------------------------------
   _initAmbient() {
-    const kind = this.theme.ambient;
-    const area = (this.vw * this.vh) / (390 * 844);
-    const n = Math.round({ petal: 12, butterfly: 3, leaf: 14, snow: 46 }[kind] * Math.min(3, Math.max(1, area)));
+    const th = this.theme, kind = th.ambient;
+    const area = Math.min(3, Math.max(1, (this.vw * this.vh) / (390 * 844)));
+    const base = { petal: 12, butterfly: 3, leaf: 14, snow: 46, rain: 85 }[kind];
+    const more = kind === 'rain' ? th.rain : kind === 'snow' ? th.snow : kind === 'leaf' ? 1 + th.wind * 1.3 : 1;
+    const n = Math.round(base * more * area);
     this.ambient = [];
     for (let i = 0; i < n; i++) {
       this.ambient.push({
@@ -915,10 +929,24 @@ export class Game {
         tx: Math.random() * this.vw, ty: Math.random() * this.vh,
       });
     }
+    // Streaks of visible wind when it is really blowing.
+    this.streaks = [];
+    if (th.wind >= 0.7) {
+      for (let i = 0; i < 4; i++) this.streaks.push({ x: -Math.random() * this.vw, y: Math.random() * this.vh, len: 50 + Math.random() * 70, wait: Math.random() * 3 });
+    }
+    this.ripples = [];
+    this.rippleT = 0;
+    this.gust = 0;
+    this.boltT = 3.5 + Math.random() * 4; // seconds until the next lightning strike
+    this.flashT = -1;
+    this.thunderT = -1;
   }
 
   _updateAmbient(dt) {
-    const kind = this.theme.ambient, { vw, vh } = this, t = this.time;
+    const th = this.theme, kind = th.ambient, { vw, vh } = this, t = this.time;
+    // The wind swells and drops rather than blowing steadily.
+    const gust = th.wind ? th.wind * Math.max(0.15, 0.65 + 0.35 * Math.sin(t * 0.9) + 0.25 * Math.sin(t * 2.3 + 1)) : 0;
+    this.gust = gust;
     for (const a of this.ambient) {
       if (kind === 'butterfly') {
         // Wander towards a target, pick a new one on arrival.
@@ -930,18 +958,91 @@ export class Game {
         }
         continue;
       }
-      const fall = kind === 'snow' ? 42 : kind === 'leaf' ? 34 : 24;
-      a.y += fall * a.z * dt;
-      a.x += (Math.sin(t * (kind === 'snow' ? 0.9 : 1.6) + a.ph) * 22 + (kind === 'snow' ? 6 : 14)) * a.z * dt;
-      a.rot += (kind === 'snow' ? 0 : 1.6 + a.z) * dt;
+      if (kind === 'rain') {
+        a.y += (760 + 260 * a.z) * dt;
+        a.x += (60 + gust * 520) * dt;
+        if (a.y > vh + 20) { a.y = -20 - Math.random() * 60; a.x = Math.random() * (vw + 240) - 240; }
+        continue;
+      }
+      const leaf = kind === 'leaf';
+      const fall = kind === 'snow' ? 42 : leaf ? 34 : 24;
+      // In a gust the leaves stop falling and tumble along, bobbing up and down.
+      a.y += (fall * (leaf ? Math.max(0.2, 1 - gust * 0.7) : 1) + (leaf ? Math.sin(t * 2.4 + a.ph * 3) * 60 * gust : 0)) * a.z * dt;
+      a.x += (Math.sin(t * (kind === 'snow' ? 0.9 : 1.6) + a.ph) * 22 + (kind === 'snow' ? 6 : 14) + gust * (kind === 'snow' ? 170 : 240)) * a.z * dt;
+      a.rot += (kind === 'snow' ? 0 : 1.6 + a.z + gust * 5) * dt;
       if (a.y > vh + 12) { a.y = -12; a.x = Math.random() * vw; }
-      if (a.x > vw + 12) a.x = -12;
+      else if (a.y < -30) a.y = -12;
+      if (a.x > vw + 12) { a.x = -12; if (gust > 0.3) a.y = Math.random() * vh; }
+    }
+    for (const s of this.streaks) {
+      s.wait -= dt;
+      if (s.wait > 0) continue;
+      s.x += (620 + 380 * gust) * dt;
+      if (s.x - s.len > vw) { s.x = -Math.random() * 200; s.y = Math.random() * vh; s.len = 50 + Math.random() * 70; s.wait = 0.4 + Math.random() * 2.4; }
+    }
+    if (th.rain) {
+      // Raindrops landing: mostly in the puddles, some anywhere.
+      this.rippleT -= dt;
+      while (this.rippleT <= 0) {
+        this.rippleT += 0.045 / th.rain;
+        if (this.ripples.length > 70) break;
+        if (this.puddles.length && Math.random() < 0.62) {
+          const p = this.puddles[Math.floor(Math.random() * this.puddles.length)];
+          this.ripples.push({ x: p.x + (Math.random() - 0.5) * p.rx * 1.3, y: p.y + (Math.random() - 0.5) * p.ry * 1.1, t: 0, big: 1 });
+        } else {
+          this.ripples.push({ x: Math.random() * vw, y: this.L.paveY0 + Math.random() * (vh - this.L.paveY0), t: 0, big: 0.5 });
+        }
+      }
+      for (let i = this.ripples.length - 1; i >= 0; i--) {
+        const r = this.ripples[i];
+        r.t += dt / 0.6;
+        if (r.t >= 1) { this.ripples[i] = this.ripples[this.ripples.length - 1]; this.ripples.pop(); }
+      }
+    }
+    if (th.lightning) {
+      this.boltT -= dt;
+      if (this.boltT <= 0) {
+        this.boltT = 7 + Math.random() * 9;
+        this.flashT = 0;
+        this.thunderT = 0.35 + Math.random() * 0.7; // the rumble follows the flash
+      }
+      if (this.flashT >= 0) { this.flashT += dt; if (this.flashT > 0.6) this.flashT = -1; }
+      if (this.thunderT >= 0) {
+        this.thunderT -= dt;
+        if (this.thunderT < 0) { this.thunderT = -1; this.sfx('thunder'); }
+      }
+    }
+  }
+
+  /** Rings where the rain lands; drawn on the ground, underneath everything else. */
+  _drawRipples(ctx) {
+    const u = this.L.u;
+    ctx.lineWidth = Math.max(1, 0.03 * u);
+    for (const r of this.ripples) {
+      const rad = (0.04 + r.t * 0.2 * r.big) * u;
+      ctx.strokeStyle = `rgba(235,244,255,${(1 - r.t) * 0.55})`;
+      ctx.beginPath(); ctx.ellipse(r.x, r.y, rad, rad * 0.5, 0, 0, 6.2832); ctx.stroke();
     }
   }
 
   _drawAmbient(ctx) {
     const kind = this.theme.ambient, t = this.time;
+    if (kind === 'rain') {
+      // One path for the whole shower.
+      const slant = (60 + this.gust * 520) / 900;
+      ctx.strokeStyle = 'rgba(214,230,255,0.5)';
+      ctx.lineWidth = 1.3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const a of this.ambient) {
+        const len = 9 + a.z * 9;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(a.x - slant * len, a.y - len);
+      }
+      ctx.stroke();
+    }
     for (const a of this.ambient) {
+      if (kind === 'rain') break;
       if (kind === 'snow') {
         ctx.fillStyle = `rgba(255,255,255,${0.55 + a.z * 0.3})`;
         ctx.beginPath(); ctx.arc(a.x, a.y, 1.3 + a.z * 1.5, 0, 6.2832); ctx.fill();
@@ -976,6 +1077,25 @@ export class Game {
         }
         ctx.restore();
       }
+    }
+    if (this.streaks.length) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const s of this.streaks) {
+        if (s.wait > 0) continue;
+        ctx.moveTo(s.x - s.len, s.y);
+        ctx.quadraticCurveTo(s.x - s.len * 0.5, s.y - 7, s.x, s.y + 2);
+      }
+      ctx.stroke();
+    }
+    if (this.flashT >= 0 && !this.calm) {
+      // Two quick pulses, kept gentle.
+      const f = this.flashT;
+      const a = f < 0.07 ? 0.32 : f < 0.14 ? 0.05 : f < 0.26 ? 0.22 : Math.max(0, (0.6 - f) / 0.34) * 0.22;
+      ctx.fillStyle = `rgba(236,242,255,${a})`;
+      ctx.fillRect(0, 0, this.vw, this.vh);
     }
   }
 
@@ -1047,9 +1167,9 @@ export class Game {
   }
 
   _hiddenSprite() {
-    const fake = { pal: D.COVER, look: D.HIDDEN_LOOK };
+    const fake = { pal: D.COVER, look: D.HIDDEN_LOOK, wear: this.wear };
     const r = this.L.personR, dpr = this.dpr;
-    const ox = r * 1.5, oy = r * 3.2;
+    const ox = r * 2, oy = r * 3.9;
     const cv = document.createElement('canvas');
     cv.width = Math.ceil(ox * 2 * dpr);
     cv.height = Math.ceil((oy + r * 0.6) * dpr);
@@ -1094,13 +1214,13 @@ export class Game {
 
   _personSprite(p) {
     const r = this.L.personR, dpr = this.dpr;
-    const ox = r * 1.5, oy = r * 3.2;
+    const ox = r * 2, oy = r * 3.9;
     const cv = document.createElement('canvas');
     cv.width = Math.ceil(ox * 2 * dpr);
     cv.height = Math.ceil((oy + r * 0.6) * dpr);
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    D.drawPerson(g, ox, oy, r, { pal: p.pal, look: p.look, noShadow: true });
+    D.drawPerson(g, ox, oy, r, { pal: p.pal, look: p.look, noShadow: true, wear: this.wear });
     p.sprite = { canvas: cv, ox, oy, w: cv.width / dpr, h: cv.height / dpr };
     return p.sprite;
   }
@@ -1121,6 +1241,8 @@ export class Game {
       this.stage.style.transform = '';
       this._shook = false;
     }
+
+    if (this.ripples.length) this._drawRipples(ctx);
 
     // --- bay state ---
     const bw = M.bayW * u;
@@ -1166,7 +1288,7 @@ export class Game {
         ctx.beginPath(); ctx.ellipse(px, p.y + pr * 0.28, pr, pr * 0.42, 0, 0, 6.2832); ctx.fill();
         ctx.drawImage(sp.canvas, px - sp.ox, p.y - air - sp.oy * breathe, sp.w, sp.h * breathe);
       } else if (mood || i === this.queueHead || p.pop > 0) {
-        D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: (i === this.queueHead ? 1.1 : 1) * (1 + 0.35 * p.pop), squash: breathe });
+        D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: (i === this.queueHead ? 1.1 : 1) * (1 + 0.35 * p.pop), squash: breathe, wear: this.wear });
       } else {
         const sp = p.sprite || this._personSprite(p);
         ctx.fillStyle = 'rgba(10,14,30,0.24)';
@@ -1265,7 +1387,7 @@ export class Game {
       const arc = Math.sin(Math.PI * t) * (1.1 + 0.25 * f.dur / HOP_DUR) * u;
       const air = arc + e * (car.h + car.elev);
       const scale = t < 0.6 ? 1 + 0.15 * Math.sin((t / 0.6) * Math.PI) : 1 - ((t - 0.6) / 0.4) * 0.45;
-      D.drawPerson(ctx, x, y + (1 - e) * 0 + e * pr * 0.9, pr, { pal: f.p.pal, look: f.p.look, air, scale, mood: 'happy', squash: 1 + 0.12 * Math.sin(Math.PI * t) });
+      D.drawPerson(ctx, x, y + e * pr * 0.9, pr, { pal: f.p.pal, look: f.p.look, air, scale, mood: 'happy', squash: 1 + 0.12 * Math.sin(Math.PI * t), wear: this.wear });
     }
 
     // --- particles ---

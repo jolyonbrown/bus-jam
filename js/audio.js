@@ -35,6 +35,61 @@ export function initAudio() {
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   if (musicOn) startMusic();
+  if (wantAmbience) setAmbience(wantAmbience);
+}
+
+// Weather you can hear: a soft bed of rain or wind under the game, part of the sound effects.
+let ambience = null;
+let wantAmbience = null;
+
+export function setAmbience(kind) {
+  wantAmbience = kind || null;
+  if (!ctx) return; // picked up when audio starts
+  if (ambience && ambience.kind === wantAmbience) return;
+  if (ambience) {
+    const old = ambience;
+    ambience = null;
+    old.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.15);
+    setTimeout(() => { try { old.src.stop(); if (old.lfo) old.lfo.stop(); } catch { /* already stopped */ } }, 900);
+  }
+  if (!wantAmbience) return;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const shape = ctx.createBiquadFilter();
+  const soften = ctx.createBiquadFilter();
+  soften.type = 'lowpass';
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  let lfo = null;
+  let level;
+  if (wantAmbience === 'wind') {
+    // A band of noise whose pitch wanders, like wind round a corner.
+    shape.type = 'bandpass';
+    shape.frequency.value = 430;
+    shape.Q.value = 0.8;
+    soften.frequency.value = 1800;
+    lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.19;
+    const depth = ctx.createGain();
+    depth.gain.value = 230;
+    lfo.connect(depth);
+    depth.connect(shape.frequency);
+    lfo.start();
+    level = 0.11;
+  } else {
+    shape.type = 'highpass';
+    shape.frequency.value = wantAmbience === 'storm' ? 800 : 1400;
+    soften.frequency.value = wantAmbience === 'storm' ? 8000 : 6500;
+    level = wantAmbience === 'storm' ? 0.05 : 0.03; // kept well under the music
+  }
+  src.connect(shape);
+  shape.connect(soften);
+  soften.connect(gain);
+  gain.connect(sfxBus);
+  src.start();
+  gain.gain.setTargetAtTime(level, ctx.currentTime, 0.5);
+  ambience = { kind: wantAmbience, src, gain, lfo };
 }
 
 export function setSfx(on) {
@@ -149,6 +204,11 @@ export function play(name, a = 0) {
     case 'bayopen':
       [79, 84, 88].forEach((n, i) => tone(b, midi(n), 0.3, { type: 'triangle', vol: 0.11, when: i * 0.07 }));
       noise(b, 0.2, { vol: 0.06, type: 'highpass', from: 2500, when: 0.02 });
+      break;
+    case 'thunder':
+      noise(b, 0.3, { vol: 0.2, type: 'bandpass', from: 1500, to: 260, q: 0.8 });
+      noise(b, 2.4, { vol: 0.5, type: 'lowpass', from: 420, to: 55, q: 0.5, when: 0.05 });
+      tone(b, 60, 2, { type: 'sine', vol: 0.3, to: 32, when: 0.05 });
       break;
     case 'undo':
       noise(b, 0.2, { vol: 0.09, type: 'bandpass', from: 1800, to: 500, q: 1.2 });
