@@ -15,7 +15,10 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <canvas id="scene" aria-label="Game board"></canvas>
+  <div id="stage">
+    <canvas id="backdrop" aria-hidden="true"></canvas>
+    <canvas id="scene" aria-label="Game board"></canvas>
+  </div>
   <div id="veil"></div>
 
   <header id="hud" hidden>

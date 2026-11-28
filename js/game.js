@@ -61,11 +61,15 @@ function pathAt(path, s) {
 }
 
 export class Game {
-  constructor(canvas, hooks = {}) {
+  constructor(canvas, backdrop, hooks = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.hooks = hooks;
-    this.bg = document.createElement('canvas');
+    // Static scenery lives on its own canvas underneath, so it is painted once per level
+    // rather than once per frame.
+    this.bg = backdrop;
+    this.stage = canvas.parentElement;
+    this._shook = false;
     this.level = null;
     this.time = 0;
     this.timeScale = 1;
@@ -135,6 +139,8 @@ export class Game {
     this.canvas.height = Math.round(vh * dpr);
     this.canvas.style.width = vw + 'px';
     this.canvas.style.height = vh + 'px';
+    this.bg.style.width = vw + 'px';
+    this.bg.style.height = vh + 'px';
     if (this.level) this.relayout(false);
   }
 
@@ -150,11 +156,15 @@ export class Game {
       let sx = 0, sy = 0;
       for (const [cx, cy] of c.cells) { const p = cellCenter(L, cx, cy); sx += p.x; sy += p.y; }
       c.homeX = sx / c.len; c.homeY = sy / c.len;
+      c.sprite = null;
       if (c.state === 'lot') { c.x = c.homeX; c.y = c.homeY; c.ang = DIR_ANG[c.dir]; }
       else if (c.state === 'docked') { c.x = L.bays[c.bay].x; c.y = this._stopY(c); c.ang = -Math.PI / 2; }
     }
     for (const o of this.obstacles) { const p = cellCenter(L, o.x, o.y); o.px = p.x; o.py = p.y; }
-    for (const p of this.people) if (p.state === 'queue') p.d = (p.i - this.queueHead) * L.spacing;
+    for (const p of this.people) {
+      p.sprite = null;
+      if (p.state === 'queue') p.d = (p.i - this.queueHead) * L.spacing;
+    }
     this.props = makeProps(L, this.levelIndex + 1);
     this.parts.length = 0;
     this._initAmbient();
@@ -522,7 +532,8 @@ export class Game {
       c.vz -= u * 16 * dt;
       if (c.elev <= 0) { c.elev = 0; c.vz = 0; c.squash = Math.max(c.squash, 0.25); }
     }
-    for (const s of c.seats) if (s && s.pop < 1) s.pop = Math.min(1, s.pop + dt * 6);
+    c.popping = false;
+    for (const s of c.seats) if (s && s.pop < 1) { s.pop = Math.min(1, s.pop + dt * 6); if (s.pop < 1) c.popping = true; }
     if (c.arrowTarget !== undefined) c.arrow += (c.arrowTarget - c.arrow) * Math.min(1, dt * 8);
     if (c.revealT >= 0 && c.cover) {
       c.revealT -= dt;
@@ -767,19 +778,56 @@ export class Game {
   }
 
   // -------------------------------------------------------------------------------------------
+  // Sprite caches: anything standing still is drawn once to a small canvas and then blitted.
+  // -------------------------------------------------------------------------------------------
+  _carSprite(c, bright) {
+    const key = (c.cover ? 'c' : 'o') + c.landed + (bright ? 'b' : 'd') + c.state;
+    if (c.sprite && c.sprite.key === key) return c.sprite;
+    const u = this.L.u, dpr = this.dpr;
+    const ang = c.state === 'lot' ? DIR_ANG[c.dir] : -Math.PI / 2;
+    const horiz = Math.abs(Math.cos(ang)) > 0.5;
+    const ox = (horiz ? c.hl : c.hw) + 0.18 * u;
+    const oy = (horiz ? c.hw : c.hl) + c.h + 0.12 * u;
+    const below = (horiz ? c.hw : c.hl) + 0.22 * u;
+    const cv = (c.sprite && c.sprite.canvas) || document.createElement('canvas');
+    cv.width = Math.ceil(ox * 2 * dpr);
+    cv.height = Math.ceil((oy + below) * dpr);
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    D.drawVehicle(g, { len: c.len, pal: c.pal, x: ox, y: oy, ang, u, sx: 1, sy: 1, elev: 0, seats: c.seats, cover: c.cover, flash: 0, arrow: bright ? 1 : 0.15 });
+    c.sprite = { canvas: cv, key, ox, oy, w: cv.width / dpr, h: cv.height / dpr };
+    return c.sprite;
+  }
+
+  _personSprite(p) {
+    const r = this.L.personR, dpr = this.dpr;
+    const ox = r * 1.5, oy = r * 3.2;
+    const cv = document.createElement('canvas');
+    cv.width = Math.ceil(ox * 2 * dpr);
+    cv.height = Math.ceil((oy + r * 0.6) * dpr);
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    D.drawPerson(g, ox, oy, r, { pal: p.pal, look: p.look, noShadow: true });
+    p.sprite = { canvas: cv, ox, oy, w: cv.width / dpr, h: cv.height / dpr };
+    return p.sprite;
+  }
+
+  // -------------------------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------------------------
   render() {
     const ctx = this.ctx, L = this.L, u = L.u, dpr = this.dpr;
     const time = this.time;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    let shx = 0, shy = 0;
+    ctx.clearRect(0, 0, this.vw, this.vh);
     if (this.shake > 0) {
       const a = this.shake * this.shake * u * 0.16;
-      shx = Math.sin(time * 71) * a; shy = Math.cos(time * 57) * a;
+      this.stage.style.transform = `translate3d(${(Math.sin(time * 71) * a).toFixed(1)}px,${(Math.cos(time * 57) * a).toFixed(1)}px,0)`;
+      this._shook = true;
+    } else if (this._shook) {
+      this.stage.style.transform = '';
+      this._shook = false;
     }
-    ctx.drawImage(this.bg, shx, shy, this.vw, this.vh);
-    ctx.translate(shx, shy);
 
     // --- bay state ---
     const bw = M.bayW * u;
@@ -817,7 +865,15 @@ export class Game {
         if (failing) { mood = 'cross'; px += Math.sin(time * 40) * 0.02 * u; }
         else if (p.idle > 0.6) air = Math.abs(Math.sin((p.idle - 0.6) * 5.5)) * 0.1 * u;
       } else if (failing && i < this.queueHead + 5) mood = 'cross';
-      D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: i === this.queueHead ? 1.1 : 1, squash: 1 + 0.03 * Math.sin(time * 2.4 + p.look.phase * 6.28) });
+      const breathe = 1 + 0.03 * Math.sin(time * 2.4 + p.look.phase * 6.28);
+      if (mood || i === this.queueHead) {
+        D.drawPerson(ctx, px, p.y, pr, { pal: p.pal, look: p.look, air, mood, scale: i === this.queueHead ? 1.1 : 1, squash: breathe });
+      } else {
+        const sp = p.sprite || this._personSprite(p);
+        ctx.fillStyle = 'rgba(10,14,30,0.24)';
+        ctx.beginPath(); ctx.ellipse(px, p.y + pr * 0.28, pr, pr * 0.42, 0, 0, 6.2832); ctx.fill();
+        ctx.drawImage(sp.canvas, px - sp.ox, p.y - air - sp.oy * breathe, sp.w, sp.h * breathe);
+      }
     }
     if (failing && this.queueHead < this.people.length) {
       const p = this.people[this.queueHead];
@@ -853,6 +909,12 @@ export class Game {
         continue;
       }
       const c = it;
+      if ((c.state === 'lot' || c.state === 'docked') && c.intro >= 1 && !c.squash && !c.flash && !c.wobble && !c.elev && !c.popping
+        && (c.state === 'docked' || Math.abs(c.arrow - c.arrowTarget) < 0.04)) {
+        const sp = this._carSprite(c, c.state === 'docked' || c.arrowTarget > 0.5);
+        ctx.drawImage(sp.canvas, Math.round((c.x - sp.ox) * dpr) / dpr, Math.round((c.y - sp.oy) * dpr) / dpr, sp.w, sp.h);
+        continue;
+      }
       let sx = 1 - c.squash * 0.12, sy = 1 + c.squash * 0.1;
       let scale = 1;
       if (c.intro < 1) scale = easeOutBack(clamp(c.intro * 1.6 - c.id * 0.035, 0, 1));
@@ -863,7 +925,7 @@ export class Game {
       const v = this._v;
       v.len = c.len; v.pal = c.pal; v.x = c.x; v.y = c.y; v.ang = ang; v.u = u * scale;
       v.sx = sx; v.sy = sy; v.elev = c.elev; v.seats = c.seats; v.cover = c.cover; v.flash = c.flash;
-      v.arrow = c.state === 'lot' ? c.arrow * (0.8 + 0.2 * Math.sin(time * 4 + c.id)) : 0.9;
+      v.arrow = c.state === 'lot' ? c.arrow : 1;
       D.drawVehicle(ctx, v);
     }
 

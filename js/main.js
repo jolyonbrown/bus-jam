@@ -48,7 +48,7 @@ let hintUsed = false;
 let tutorialStep = 0;
 let attractTimer = 0;
 
-const game = new Game($('scene'), {
+const game = new Game($('scene'), $('backdrop'), {
   sfx: (name, a) => audio.play(name, a),
   onEnd,
   onProgress: (left) => { $('hud-left').textContent = left; },

@@ -268,12 +268,14 @@ export function drawPerson(ctx, x, y, r, o) {
   const sq = o.squash ?? 1;
   const pal = o.pal;
   const look = o.look;
-  // Shadow shrinks as the passenger jumps.
-  const sh = Math.max(0.35, 1 - air / (r * 9));
-  ctx.fillStyle = `rgba(10,14,30,${0.24 * sh})`;
-  ctx.beginPath();
-  ctx.ellipse(x, y + r * 0.28, r * 1.0 * sh * scale, r * 0.42 * sh * scale, 0, 0, 6.2832);
-  ctx.fill();
+  if (!o.noShadow) {
+    // Shadow shrinks as the passenger jumps.
+    const sh = Math.max(0.35, 1 - air / (r * 9));
+    ctx.fillStyle = `rgba(10,14,30,${0.24 * sh})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + r * 0.28, r * 1.0 * sh * scale, r * 0.42 * sh * scale, 0, 0, 6.2832);
+    ctx.fill();
+  }
 
   ctx.save();
   ctx.translate(x, y - air);

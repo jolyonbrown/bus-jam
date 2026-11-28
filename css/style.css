@@ -35,13 +35,9 @@ html, body {
   touch-action: manipulation;
 }
 
-#scene {
-  position: fixed;
-  inset: 0;
-  display: block;
-  touch-action: none;
-  cursor: pointer;
-}
+#stage { position: fixed; inset: 0; will-change: transform; }
+#stage canvas { position: absolute; left: 0; top: 0; display: block; }
+#scene { touch-action: none; cursor: pointer; }
 
 [hidden] { display: none !important; }
 
