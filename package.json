@@ -5,6 +5,7 @@
   "description": "Mind the Jam! - a colour-matching traffic jam puzzle game",
   "scripts": {
     "levels": "node tools/gen.mjs write",
+    "package": "python3 tools/package.py",
     "serve": "python3 -m http.server 8080"
   }
 }

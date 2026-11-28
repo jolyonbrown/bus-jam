@@ -107,6 +107,7 @@ python3 -m http.server 8080   # then open http://localhost:8080
 | `tools/gen.mjs` | Level generator: builds layouts, writes queues, grades difficulty with bots |
 | `tools/e2e.cjs` | Browser test that plays every level to the win screen and exercises undo, hints and menus |
 | `tools/palette.py` | Measures how far apart the colours are under simulated colour-deficient vision |
+| `tools/package.py` | Builds the zip for itch.io |
 
 The rules resolve instantly when a vehicle is tapped, so the outcome never depends on how fast you
 tap; the animation then catches up. Undo works by replaying the rules without the last move.
@@ -135,6 +136,15 @@ python3 tools/palette.py  # fails if any two colours get too close
 
 GitHub Pages serves the site straight from `main`, so anything pushed or merged there goes live a
 minute or so later. There is no separate publishing branch and nothing to build.
+
+## itch.io
+
+`python3 tools/package.py` builds `dist/mind-the-jam-html5.zip`, an upload-ready copy holding only
+the files the game needs. `itch/` has the cover image, screenshots, page text and the settings
+that suit the game; see [`itch/README.md`](itch/README.md).
+
+Once the repository has been given an itch.io target and API key (also described there), the
+workflow in `.github/workflows/itch.yml` pushes every change on `main` to itch.io as well.
 
 ## Credits
 

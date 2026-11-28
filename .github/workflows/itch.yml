@@ -1,0 +1,39 @@
+# Sends each new version of the game to itch.io, so the itch page never falls behind the site.
+#
+# It does nothing until the repository is told where to publish. In GitHub, under
+# Settings > Secrets and variables > Actions, add:
+#   - a variable  ITCH_TARGET     your itch.io username and the game's URL name, e.g. alice/mind-the-jam
+#   - a secret    BUTLER_API_KEY  an itch.io API key (itch.io > Settings > API keys)
+# The game page itself has to be created on itch.io first; see itch/README.md.
+name: Publish to itch.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  itch:
+    if: ${{ vars.ITCH_TARGET != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the upload
+        run: python3 tools/package.py
+
+      - name: Fetch butler, itch.io's uploader
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+          ./butler/butler -V
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: ./butler/butler push dist/mind-the-jam-html5.zip "$ITCH_TARGET:html5" --userversion "$(git rev-parse --short HEAD)"
