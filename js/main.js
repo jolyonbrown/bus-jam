@@ -502,7 +502,6 @@ document.addEventListener('pointerdown', (e) => {
 $('opt-sfx').addEventListener('change', (e) => { save.sfx = e.target.checked; applySound(); audio.play('click'); });
 $('opt-music').addEventListener('change', (e) => { save.music = e.target.checked; applySound(); });
 // Kept per device, so a phone and a tablet can each have their own setting.
-$('sound-note').hidden = !audio.IS_IOS;
 $('opt-big').checked = !!save.big;
 $('opt-big').addEventListener('change', (e) => {
   save.big = e.target.checked;

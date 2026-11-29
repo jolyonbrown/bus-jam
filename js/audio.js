@@ -13,7 +13,7 @@ let nextTime = 0;
 const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
 /** iPhone or iPad (an iPad can call itself a Mac, hence the touch check). */
-export const IS_IOS = typeof navigator !== 'undefined'
+const IS_IOS = typeof navigator !== 'undefined'
   && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 // Set when the page comes back from the background: the audio may need waking even if it
