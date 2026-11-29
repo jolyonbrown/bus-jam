@@ -12,8 +12,49 @@ let nextTime = 0;
 
 const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
+/** iPhone or iPad (an iPad can call itself a Mac, hence the touch check). */
+export const IS_IOS = typeof navigator !== 'undefined'
+  && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+// Set when the page comes back from the background: the audio may need waking even if it
+// claims to be running.
+let stale = false;
+
+/** A one-sample silent sound. Some versions of iOS only open the output once something plays. */
+function blip() {
+  try {
+    const s = ctx.createBufferSource();
+    s.buffer = ctx.createBuffer(1, 1, 22050);
+    s.connect(ctx.destination);
+    s.start(0);
+  } catch { /* nothing to open */ }
+}
+
+/**
+ * Get sound flowing. Browsers only allow this from inside a tap, click or key press, so it is
+ * called on every one of those; when everything is already fine it does nothing.
+ *
+ * There are three ways to be silent:
+ *  - 'suspended': never started yet, or we paused it while the page was hidden
+ *  - 'interrupted': iOS took the audio away (screen locked, app switched, a phone call) and
+ *    did not give it back
+ *  - 'running' but mute: after a spell in the background iOS sometimes reports running while
+ *    producing nothing; stopping and restarting from inside a tap reopens the output
+ */
+function wake() {
+  if (ctx.state !== 'running') {
+    ctx.resume().catch(() => {});
+    blip();
+  } else if (stale && IS_IOS) {
+    ctx.suspend().catch(() => {});
+    ctx.resume().catch(() => {});
+    blip();
+  }
+  stale = false;
+}
+
 export function initAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  if (ctx) { wake(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   ctx = new AC();
@@ -36,6 +77,7 @@ export function initAudio() {
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   if (musicOn) startMusic();
   if (wantAmbience) setAmbience(wantAmbience);
+  wake();
 }
 
 // Weather you can hear: a soft bed of rain or wind under the game, part of the sound effects.
@@ -105,8 +147,13 @@ export function setMusic(on) {
 }
 
 export function suspendAudio(hidden) {
-  if (!ctx) return;
-  if (hidden) ctx.suspend(); else ctx.resume();
+  if (hidden) {
+    if (ctx) ctx.suspend().catch(() => {});
+    return;
+  }
+  // Back in view. Desktop browsers resume straight away; iOS waits for the next tap (see wake).
+  stale = true;
+  if (ctx) ctx.resume().catch(() => {});
 }
 
 function tone(bus, freq, dur, { type = 'sine', vol = 0.2, to = 0, when = 0, attack = 0.005, curve = 'exp' } = {}) {

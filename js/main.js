@@ -103,6 +103,9 @@ document.addEventListener('visibilitychange', () => {
   audio.suspendAudio(document.hidden);
   if (document.hidden) game.stop(); else game.start();
 });
+// Coming back from the app switcher or a restored page does not always fire visibilitychange.
+window.addEventListener('pageshow', () => audio.suspendAudio(false));
+window.addEventListener('focus', () => audio.suspendAudio(false));
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { game.repaint(); drawMascots(); });
 
 // ---------------------------------------------------------------------------------------------
@@ -499,6 +502,7 @@ document.addEventListener('pointerdown', (e) => {
 $('opt-sfx').addEventListener('change', (e) => { save.sfx = e.target.checked; applySound(); audio.play('click'); });
 $('opt-music').addEventListener('change', (e) => { save.music = e.target.checked; applySound(); });
 // Kept per device, so a phone and a tablet can each have their own setting.
+$('sound-note').hidden = !audio.IS_IOS;
 $('opt-big').checked = !!save.big;
 $('opt-big').addEventListener('change', (e) => {
   save.big = e.target.checked;
