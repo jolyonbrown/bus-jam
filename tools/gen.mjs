@@ -168,9 +168,11 @@ function genLayout(spec, rand) {
           if (ducks.some((_, di) => path.filter((c) => occ[c] === -5 - di).length > 1)) continue;
           let blocks = 0;
           for (const p of paths) if (cells.some((c) => p.includes(c))) blocks++;
+          // Ducks only matter if somebody has to drive across their path.
+          const crosses = ducks.length > 0 && path.some((c) => occ[c] <= -5);
           // Favour boxing in vehicles that are already there; a vehicle that could simply roll
           // straight out is less interesting.
-          byLen[len].push({ v, cells, path, wgt: (1 + spec.jam * blocks) * (path.length === 0 ? (spec.edgeBias ?? 0.6) : 1) });
+          byLen[len].push({ v, cells, path, wgt: (1 + spec.jam * blocks) * (path.length === 0 ? (spec.edgeBias ?? 0.6) : 1) * (crosses ? (spec.duckPull ?? 3) : 1) });
         }
       }
     }
@@ -501,12 +503,33 @@ function candidate(spec, seed) {
     if (!res.solvable) return null;
     solution = res.moves;
   }
+  // How much the ducks get in the way: the share of the solution's moves made while some
+  // vehicle is waiting for them, and how many different vehicles ever have to.
+  let duck = 0;
+  const duckWaiters = new Set();
+  if (level.ducks) {
+    const s = new Sim(level);
+    for (const id of solution) {
+      let any = false;
+      for (const v of s.vehicles) {
+        if (!v.inLot || s.held(v) !== null) continue;
+        const b = s.blocker(v);
+        if (b && b.duck) { any = true; duckWaiters.add(v.id); }
+      }
+      if (any) duck++;
+      s.move(id);
+    }
+    duck /= solution.length;
+    if (duck < (spec.duckMin ?? 0.2) || duckWaiters.size < (spec.duckWaiters ?? 3)) return null;
+  }
   const sim = new Sim(level);
   const n = sim.vehicles.length;
   const plays = n > 30 ? 80 : n > 18 ? 120 : 200;
   const m = {
     seed,
     n,
+    duck: Math.round(duck * 100) / 100,
+    waiters: duckWaiters.size,
     movable: sim.movable().length,
     depth: depthOf(level),
     run: maxRun(level.queue),
@@ -608,7 +631,7 @@ const SPECS = [
 
   // ---- Levels 33-50: four more ideas, three levels each, then everything together. ----
   // Landmarks: ponds and gardens to find a way round
-  { name: 'Duck Pond', w: 9, h: 11, bays: 6, features: [POND(3, 2)], mix: { 1: 6, 2: 16, 3: 7, 4: 3 }, colours: 'rbygpo', obstacles: 3, clamps: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 3 },
+  { name: 'Village Pond', w: 9, h: 11, bays: 6, features: [POND(3, 2)], mix: { 1: 6, 2: 16, 3: 7, 4: 3 }, colours: 'rbygpo', obstacles: 3, clamps: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 3 },
   { name: 'Winter Garden', w: 10, h: 11, bays: 6, features: [GARDEN(2, 3), GARDEN(2, 2)], mix: { 1: 7, 2: 17, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 2, hidden: 0.25, ...LATE, pDock: 0.6, target: 0.38, tries: 90, slack: 4 },
   { name: 'Snow Day', w: 10, h: 12, bays: 6, features: [POND(3, 3), GARDEN(2, 2), GARDEN(2, 2)], garages: 2, stock: 4, mix: { 1: 7, 2: 16, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, clamps: 4, mystery: 5, ...LATE, pDock: 0.6, target: 0.3, tries: 90, slack: 5 },
   // Two-tone vehicles
@@ -620,16 +643,16 @@ const SPECS = [
   { name: 'Permit Holders', w: 10, h: 11, bays: 7, paint: 2, duo: 5, features: [GARDEN(2, 2)], mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, clamps: 4, ...LATE, pDock: 0.6, target: 0.36, tries: 90, slack: 4 },
   { name: 'Colour Coded', w: 10, h: 12, bays: 7, paint: 3, duo: 4, mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, hidden: 0.3, ...LATE, pDock: 0.75, target: 0.28, tries: 90, slack: 5 },
   // Ducks crossing
-  { name: 'Ducks Crossing', w: 9, h: 11, bays: 6, features: [POND(3, 2)], ducks: 1, mix: { 1: 6, 2: 15, 3: 6, 4: 3 }, colours: 'rbygpo', obstacles: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 4 },
-  { name: 'Mind the Ducks', w: 10, h: 11, bays: 6, features: [POND(2, 2), POND(2, 2)], ducks: 2, duo: 4, mix: { 1: 7, 2: 16, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, clamps: 4, ...LATE, pDock: 0.6, target: 0.35, tries: 90, slack: 5 },
-  { name: 'Country Lane', w: 10, h: 12, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, paint: 2, mix: { 1: 8, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, mystery: 6, ...LATE, pDock: 0.6, target: 0.28, tries: 90, slack: 5 },
+  { name: 'Ducks Crossing', w: 9, h: 11, bays: 6, features: [POND(3, 2)], ducks: 1, mix: { 1: 6, 2: 15, 3: 6, 4: 3 }, colours: 'rbygpo', obstacles: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 170, slack: 4 },
+  { name: 'Mind the Ducks', w: 10, h: 11, bays: 6, features: [POND(2, 2), POND(2, 2)], ducks: 2, duo: 4, mix: { 1: 7, 2: 16, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, clamps: 4, ...LATE, pDock: 0.6, target: 0.35, tries: 170, slack: 5 },
+  { name: 'Country Lane', w: 10, h: 12, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, paint: 2, mix: { 1: 8, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, mystery: 6, ...LATE, pDock: 0.6, target: 0.28, tries: 170, slack: 5 },
   // Everything at once
-  { name: 'Rush Hour', w: 10, h: 12, bays: 7, features: [POND(2, 2), GARDEN(2, 2)], ducks: 1, duo: 6, paint: 1, mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 3, clamps: 5, hidden: 0.3, ...LATE, pDock: 0.6, target: 0.25, tries: 90, slack: 5 },
+  { name: 'Rush Hour', w: 10, h: 12, bays: 7, features: [POND(2, 2), GARDEN(2, 2)], ducks: 1, duo: 6, paint: 1, mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 3, clamps: 5, hidden: 0.3, ...LATE, pDock: 0.6, target: 0.25, tries: 170, slack: 5 },
   { name: 'Christmas Market', w: 10, h: 12, bays: 7, repairs: [0.3], features: [GARDEN(2, 2), GARDEN(2, 2)], duo: 4, paint: 1, garages: 2, stock: 4, mix: { 1: 8, 2: 17, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 2, clamps: 5, mystery: 6, ...LATE, pDock: 0.45, target: 0.22, tries: 90, slack: 6 },
-  { name: 'Snowed In', w: 10, h: 13, bays: 7, features: [POND(3, 3)], ducks: 2, duo: 5, paint: 2, mix: { 1: 9, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, locks: 3, clamps: 6, hidden: 0.3, mystery: 7, ...LATE, pDock: 0.6, target: 0.2, tries: 90, slack: 6 },
-  { name: "New Year's Eve", w: 10, h: 13, bays: 7, repairs: [0.3], features: [GARDEN(2, 3), POND(2, 2)], ducks: 1, duo: 6, paint: 1, garages: 2, stock: 4, mix: { 1: 9, 2: 18, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 6, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.17, tries: 90, slack: 7 },
-  { name: 'Spring Clean', w: 10, h: 13, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 5, mix: { 1: 9, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 7, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.15, tries: 90, slack: 7 },
-  { name: 'The Last Stop', w: 10, h: 13, bays: 7, repairs: [0.3], features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 4, mix: { 1: 9, 2: 17, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 4, clamps: 7, hidden: 0.4, mystery: 9, ...LATE, pDock: 0.75, target: 0.12, tries: 100, slack: 8 },
+  { name: 'Snowed In', w: 10, h: 13, bays: 7, features: [POND(3, 3)], ducks: 2, duo: 5, paint: 2, mix: { 1: 9, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, locks: 3, clamps: 6, hidden: 0.3, mystery: 7, ...LATE, pDock: 0.6, target: 0.2, tries: 170, slack: 6 },
+  { name: "New Year's Eve", w: 10, h: 13, bays: 7, repairs: [0.3], features: [GARDEN(2, 3), POND(2, 2)], ducks: 1, duo: 6, paint: 1, garages: 2, stock: 4, mix: { 1: 9, 2: 18, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 6, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.17, tries: 170, slack: 7 },
+  { name: 'Spring Clean', w: 10, h: 13, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 5, mix: { 1: 9, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 7, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.15, tries: 170, slack: 7 },
+  { name: 'The Last Stop', w: 10, h: 13, bays: 7, repairs: [0.3], features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 4, mix: { 1: 9, 2: 17, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 4, clamps: 7, hidden: 0.4, mystery: 9, ...LATE, pDock: 0.75, target: 0.08, tries: 170, slack: 8 },
 ];
 
 // Levels 1-32 are finished and played, and players' stars are stored against them: `write`
@@ -649,6 +672,7 @@ function build(index, verbose) {
   const score = (c) => Math.abs(c.m.greedy - spec.target)
     + (spec.randTarget !== undefined ? Math.abs(c.m.random - spec.randTarget) : 0)
     + (c.m.planner < c.m.greedy ? 0.5 * (c.m.greedy - c.m.planner) : 0) // reading ahead should pay off
+    + (Math.max(c.m.greedy, c.m.planner) < 0.05 ? 1 : 0) // hard is fine; hopeless is not
     + (c.m.run > 9 ? 0.3 : 0) - 0.02 * c.m.depth - 0.01 * c.m.n;
   cands.sort((a, b) => score(a) - score(b));
   if (verbose) {
