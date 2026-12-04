@@ -61,12 +61,13 @@ create one. If you gave the page a different URL, add a repository **variable** 
 > Bays are limited, though. Bring out the wrong vehicle at the wrong moment and the whole stop
 > seizes up.
 >
-> **32 hand-tuned levels**, from three cars on a corner plot to a 57-vehicle multi-storey
+> **50 hand-tuned levels**, from three cars on a corner plot to a 57-vehicle multi-storey
 > nightmare, every one checked to be solvable.
 >
 > **Something new every few levels:** buses and coaches, roadworks, vehicles under dust sheets,
-> wheel clamps, padlocks and keys, mystery passengers, coned-off bays, and garages that roll
-> their cars out one at a time.
+> wheel clamps, padlocks and keys, mystery passengers, coned-off bays, garages that roll
+> their cars out one at a time, village ponds, two-tone vehicles, painted bays, and a family
+> of ducks who cross when they please.
 >
 > **Weather for every level:** spring showers with a queue under umbrellas, summer butterflies,
 > thunderstorms, gusty autumn leaves, snow and blizzards.

@@ -30,7 +30,7 @@ board, you are jammed.
 
 ## What's in it
 
-**32 levels**, every one verified solvable, from a 4×4 corner plot with three cars to a 10×13 car
+**50 levels**, every one verified solvable, from a 4×4 corner plot with three cars to a 10×13 car
 park with 57 vehicles and 234 passengers.
 
 **Four kinds of vehicle:** bubble cars (2 seats), cars (4), buses (6) and coaches (8).
@@ -49,6 +49,10 @@ park with 57 vehicles and 234 passengers.
 | 21 | Lock & key | A padlocked vehicle waits for the vehicle carrying the matching key |
 | 24 | Closed bays | Coned off until enough passengers have boarded |
 | 27 | Multi-storey garages | Roll vehicles out one at a time, in the order shown on the roof |
+| 33 | Ponds and gardens | Solid blocks of scenery in the middle of the car park: frozen ponds, snowmen and Christmas trees in winter |
+| 36 | Two-tone vehicles | Two colours: the front seats take one, the back seats the other, and it leaves when both are full |
+| 39 | Painted bays | Take only vehicles of their own colour, and those vehicles always park there when the bay is free |
+| 42 | Ducks crossing | A duck family blocks one space of its path and waddles on a space each time a vehicle leaves |
 
 **Help when you want it**
 
@@ -97,15 +101,15 @@ python3 -m http.server 8080   # then open http://localhost:8080
 | Path | What it does |
 | --- | --- |
 | `index.html`, `css/style.css` | The page, menus and HUD |
-| `js/sim.js` | The rules: who can move, who boards what, clamps, locks, garages, win/lose, plus the solver |
+| `js/sim.js` | The rules: who can move, who boards what, clamps, locks, garages, painted bays, ducks, win/lose, plus the solver |
 | `js/game.js` | Animation, input, undo and rendering of the board |
 | `js/scene.js` | Layout maths, seasons, the per-level weather forecast and the static scenery |
 | `js/draw.js` | Vector art for vehicles, passengers and props, and the colour palette |
 | `js/audio.js` | Web Audio sound effects, weather ambience and music |
 | `js/main.js` | Menus, tutorial tips, settings and saved progress |
-| `js/levels.js` | The 32 levels (generated) |
+| `js/levels.js` | The 50 levels (generated) |
 | `tools/gen.mjs` | Level generator: builds layouts, writes queues, grades difficulty with bots |
-| `tools/e2e.cjs` | Browser test that plays every level to the win screen and exercises undo, hints and menus |
+| `tools/e2e.cjs` | Browser test that plays every level to the win screen and exercises undo, hints, menus and each twist |
 | `tools/palette.py` | Measures how far apart the colours are under simulated colour-deficient vision |
 | `tools/package.py` | Builds the zip for itch.io |
 
@@ -117,12 +121,19 @@ tap; the animation then catches up. Undo works by replaying the rules without th
 Each level is built so that the car park can always be emptied, given a queue by playing a hidden
 "intended" solution, checked under the real rules, and then graded by bots that play the way a
 casual and a careful player would. The generator keeps the candidate closest to that level's
-target difficulty.
+target difficulty, and throws out any that the bots never beat. On levels with ducks it only keeps
+layouts where the ducks really do hold somebody up: at least three vehicles have to wait for them
+along the intended solution.
+
+Stars are saved against a level's number, so finished levels are frozen: `write` reads levels 1-32
+back from `js/levels.js` and only builds the ones after them (`FROZEN` in `tools/gen.mjs`). Raise
+that number whenever a new batch has been published.
 
 ```sh
-node tools/gen.mjs write          # rebuild levels 13 onwards (the first twelve are kept as they are)
-node tools/gen.mjs write --all    # rebuild every level
-node tools/gen.mjs explore 20     # print candidate statistics for one level
+node tools/gen.mjs write          # rebuild levels 33 onwards; 1-32 are kept exactly as they are
+node tools/gen.mjs write --all    # rebuild every level (moves everybody's stars onto new puzzles)
+node tools/gen.mjs explore 40     # print candidate statistics for one level
+node tools/gen.mjs tune 40        # how bay count and queue tightness change that level's difficulty
 ```
 
 ### Checks

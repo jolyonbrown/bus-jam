@@ -49,7 +49,7 @@ function serve() {
   };
 
   const count = await (async () => { const p = await open('?level=1&speed=8'); const n = await p.evaluate(() => window.__mtj.LEVELS.length); await p.close(); return n; })();
-  check(count === 32, `${count} levels present`);
+  check(count === 50, `${count} levels present`);
 
   for (let lv = 1; lv <= count; lv++) {
     const page = await open(`?level=${lv}&unlock&speed=8`);
@@ -214,6 +214,138 @@ function serve() {
     });
     check(r.hint >= 0 && r.ms < 1500, `final level: hint answers in ${Math.round(r.ms)}ms`);
     check(r.closed === 2 && r.garages === 3, 'final level starts with 2 closed bays and 3 garages');
+    await page.close();
+  }
+
+  // Levels 33-50: two-tone vehicles, painted bays, ducks.
+  {
+    const page = await open('?level=36&unlock&speed=4');
+    await dismissIntro(page);
+    const r = await page.evaluate(() => {
+      const g = window.__mtj.game, sim = g.sim;
+      const duo = sim.vehicles.filter((v) => v.color2);
+      const drawn = duo.every((v) => g.cars[v.id].pal2 && g.cars[v.id].pal2 !== g.cars[v.id].pal);
+      // Seats: front colour fills the front, back colour the back, and nothing else gets on.
+      const v = duo[0], s2 = sim.clone(), u = s2.vehicles[v.id];
+      const front = v.cap1, back = v.cap - v.cap1;
+      return { n: duo.length, drawn, front, back, len: v.len, cap: v.cap, sameColour: duo.some((x) => x.color === x.color2) };
+    });
+    check(r.n === 4 && r.drawn && !r.sameColour, `level 36: ${r.n} two-tone vehicles, each drawn in its two colours`);
+    check(r.front + r.back === r.cap && r.front >= 2 && r.back >= 2, `two-tone seats split ${r.front} front / ${r.back} back on a ${r.len}-space vehicle`);
+    await page.close();
+  }
+  {
+    const page = await open('?level=39&unlock&speed=8');
+    await dismissIntro(page);
+    const r = await page.evaluate(() => {
+      const g = window.__mtj.game, sim = g.sim;
+      const out = { painted: sim.bayColor.filter(Boolean).length, wrongBay: false };
+      // Use up the plain bays with vehicles no painted bay will take.
+      for (let guard = 0; guard < 12; guard++) {
+        const v = sim.movable().map((id) => sim.vehicles[id]).find((x) => !sim.bayColor.includes(x.color));
+        if (!v) break;
+        g.tapCar(v.id);
+        if (sim.bayColor[sim.vehicles[v.id].bay]) out.wrongBay = true;
+      }
+      const stranded = sim.vehicles.find((v) => v.inLot && sim.canExit(v) && sim.bayFor(v) < 0);
+      const before = sim.key();
+      out.refused = !!stranded && g.tapCar(stranded.id) === false && before === sim.key() && sim.status === 'playing';
+      const match = sim.vehicles.find((v) => v.inLot && sim.canExit(v) && sim.bayColor.includes(v.color));
+      out.matched = !!match && g.tapCar(match.id) === true && sim.bayColor[sim.vehicles[match.id].bay] === match.color;
+      return out;
+    });
+    await page.waitForTimeout(200);
+    const said = await page.evaluate(() => document.getElementById('toast').textContent);
+    check(r.painted === 2 && !r.wrongBay, 'level 39: other colours never park in a painted bay');
+    check(r.refused && /No bay/.test(said), 'a vehicle with only the wrong painted bays free stays put and says why');
+    check(r.matched, 'a vehicle in a painted bay\'s colour goes to that bay');
+    await page.close();
+  }
+  {
+    // Find a level where the ducks are in somebody's way at some point of the stored solution.
+    let done = false;
+    for (const lv of [42, 43, 44, 45, 47, 48, 49, 50]) {
+      const page = await open(`?level=${lv}&unlock&speed=8`);
+      await dismissIntro(page);
+      const r = await page.evaluate(async () => {
+        const g = window.__mtj.game, sol = g.level.solution;
+        const where = () => g.ducks.map((d) => { const n = d.path.length, k = g.sim.moves % (2 * (n - 1)); return d.path[k < n ? k : 2 * (n - 1) - k].join(','); }).join(' ');
+        const out = { families: g.ducks.length, start: where(), blocked: false };
+        for (let i = 0; i < sol.length - 1; i++) {
+          const sim = g.sim;
+          const v = sim.vehicles.find((x) => x.inLot && sim.held(x) === null && sim.blocker(x) && sim.blocker(x).duck);
+          if (v) {
+            const before = sim.key();
+            out.blocked = g.tapCar(v.id) === false && before === sim.key();
+            out.at = i;
+            break;
+          }
+          g.tapCar(sol[i]);
+        }
+        out.moved = where() !== out.start || out.at === 0;
+        // Let the animation catch up, then the ducks on screen must be where the rules say.
+        g.settle();
+        const L = g.L;
+        out.agree = g.ducks.every((d) => {
+          const n = d.path.length, k = g.sim.moves % (2 * (n - 1)), c = d.path[k < n ? k : 2 * (n - 1) - k];
+          return d.vis === g.sim.moves && Math.abs(d.px - (L.lotX + (c[0] + 0.5) * L.u)) < 1 && Math.abs(d.py - (L.lotY + (c[1] + 0.5) * L.u)) < 1;
+        });
+        const moves = g.sim.moves;
+        if (moves > 1) { g.undo(); g.undo(); }
+        out.undo = g.ducks.every((d) => d.vis === g.sim.moves) && (moves < 2 || g.sim.moves === moves - 2);
+        return out;
+      });
+      if (r.blocked) {
+        await page.waitForTimeout(150);
+        check(r.families > 0 && r.moved, `level ${lv}: the ducks walk on as vehicles leave`);
+        check(r.blocked, `level ${lv}: a vehicle with ducks in its road refuses to move (after ${r.at} moves)`);
+        check(r.agree, 'ducks on screen stand where the rules say');
+        check(r.undo, 'undo walks the ducks back too');
+        done = true;
+      }
+      await page.close();
+      if (done) break;
+    }
+    check(done, 'found a position where ducks block a vehicle');
+  }
+  {
+    const page = await open('?level=50&unlock&speed=4');
+    await dismissIntro(page);
+    const r = await page.evaluate(() => {
+      const g = window.__mtj.game;
+      const t0 = performance.now();
+      const hint = g.hint();
+      return { hint, ms: performance.now() - t0, ok: hint >= 0 && g.sim.movable().includes(hint) };
+    });
+    check(r.ok && r.ms < 1500, `level 50: hint answers in ${Math.round(r.ms)}ms with a vehicle that can go`);
+    await page.close();
+  }
+  // Somebody who finished all 32 original levels: stars kept, level 33 open, and they are told.
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.on('pageerror', (e) => problems.push(`returning: ${e.message}`));
+    await page.addInitScript(() => {
+      if (localStorage.getItem('mind-the-jam-v1')) return;
+      localStorage.setItem('mind-the-jam-v1', JSON.stringify({ unlocked: 32, stars: new Array(32).fill(3), sfx: false, music: false, big: false, seen: {}, set: 2 }));
+    });
+    await page.goto(base);
+    await page.waitForFunction(() => window.__mtj && window.__mtj.game.level);
+    await page.waitForTimeout(1000);
+    const r = await page.evaluate(() => ({
+      unlocked: window.__mtj.save.unlocked, stars: window.__mtj.save.stars.slice(0, 32).every((n) => n === 3),
+      label: document.getElementById('play-label').textContent, toast: document.getElementById('toast').textContent,
+    }));
+    check(r.unlocked === 33 && r.stars && r.label === 'Continue', 'a finished 32-level save keeps its stars and opens level 33');
+    check(/18 new levels/.test(r.toast), 'returning players are told about the new levels');
+    await page.click('#btn-play');
+    await page.waitForSelector('#hud:not([hidden])');
+    const num = await page.evaluate(() => document.getElementById('hud-num').textContent);
+    check(num === 'Level 33', 'Continue starts level 33');
+    await page.reload();
+    await page.waitForFunction(() => window.__mtj && window.__mtj.game.level);
+    await page.waitForTimeout(900);
+    const again = await page.evaluate(() => document.getElementById('toast').classList.contains('show'));
+    check(!again, 'the new-levels message is shown once');
     await page.close();
   }
 
