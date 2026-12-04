@@ -356,10 +356,11 @@ export class Sim {
   move(id, preferBay) {
     const v = this.vehicles[id];
     if (this.status !== 'playing' || !v || !this.canExit(v)) return null;
-    let bay = -1;
-    if (preferBay !== undefined && this.bays[preferBay] === -1 && this.bayIsOpen(preferBay) && this.bayFits(preferBay, v)) bay = preferBay;
-    else bay = this.bayFor(v);
+    // A bay painted in the vehicle's colour always wins; among plain bays the caller may choose.
+    let bay = this.bayFor(v);
     if (bay < 0) return null;
+    const painted = (b) => !!(this.bayColor && this.bayColor[b]);
+    if (!painted(bay) && preferBay !== undefined && this.bays[preferBay] === -1 && this.bayIsOpen(preferBay) && !painted(preferBay)) bay = preferBay;
 
     const events = [{ t: 'exit', id, bay }];
     this.dock(id, bay, events);

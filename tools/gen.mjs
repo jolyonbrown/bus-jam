@@ -2,8 +2,10 @@
 //
 //   node tools/gen.mjs explore [level]   print candidate statistics
 //   node tools/gen.mjs debug <level>     show how densely the lot packer fills that level
-//   node tools/gen.mjs write             regenerate js/levels.js (levels 13+; 1-12 are kept)
-//   node tools/gen.mjs write --all       regenerate every level, including the first twelve
+//   node tools/gen.mjs write             regenerate js/levels.js (levels 33+; 1-32 are kept)
+//   node tools/gen.mjs write --all       regenerate every level, including the kept ones.
+//                                        Players' stars are stored per level number, so only do
+//                                        that if you mean to change levels people have finished.
 //
 // While exploring, TRIES=0.2 scales the number of candidates tried, and
 // SPEC='{"bays":6}' overrides fields of the chosen level's spec.
@@ -15,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Sim, solve, vehicleCells, noseCell, garageLane, DIRS, validateLevel } from '../js/sim.js';
+import { Sim, solve, serves, vehicleCells, noseCell, garageLane, DIRS, validateLevel } from '../js/sim.js';
 
 function mulberry32(a) {
   return () => {
@@ -61,7 +63,24 @@ function genLayout(spec, rand) {
   const { w, h } = spec;
   // -1 free, -2 solid (obstacle or garage), -3 a garage's lane: nothing may park there, but
   // other vehicles may drive across it.
+  // -5, -6, ... a duck family's path: nothing may park there, and a vehicle may cross it but
+  // not drive along it.
   const occ = new Int16Array(w * h).fill(-1);
+  // Landmarks first: ponds and gardens, kept off the edge and apart from one another so there
+  // is always a lane round them.
+  const features = [];
+  for (const f of spec.features || []) {
+    for (let tries = 0; tries < 200; tries++) {
+      const turn = f.w !== f.h && rand() < 0.5;
+      const fw = turn ? f.h : f.w, fh = turn ? f.w : f.h;
+      if (fw > w - 2 || fh > h - 2) continue;
+      const x = 1 + Math.floor(rand() * (w - fw - 1)), y = 1 + Math.floor(rand() * (h - fh - 1));
+      if (features.some((o) => x < o.x + o.w + 2 && o.x < x + fw + 2 && y < o.y + o.h + 2 && o.y < y + fh + 2)) continue;
+      for (let cy = y; cy < y + fh; cy++) for (let cx = x; cx < x + fw; cx++) occ[cy * w + cx] = -2;
+      features.push({ x, y, w: fw, h: fh, kind: f.kind });
+      break;
+    }
+  }
   const garages = [];
   for (let n = 0, tries = 0; n < (spec.garages || 0) && tries < 400; tries++) {
     const dir = 'NESW'[Math.floor(rand() * 4)];
@@ -77,6 +96,29 @@ function genLayout(spec, rand) {
     occ[g.y * w + g.x] = -2;
     for (const [cx, cy] of cells.slice(1)) occ[cy * w + cx] = -3;
     garages.push({ ...g, stock: [] });
+    n++;
+  }
+  // Duck paths: a straight run of free squares, setting out from the edge of a pond if there is
+  // one (that is where ducks live).
+  const ducks = [];
+  for (let n = 0, tries = 0; n < (spec.ducks || 0) && tries < 600; tries++) {
+    const len = (spec.duckLen ? spec.duckLen[0] : 4) + Math.floor(rand() * ((spec.duckLen ? spec.duckLen[1] - spec.duckLen[0] : 2) + 1));
+    const dir = 'NESW'[Math.floor(rand() * 4)];
+    const [dx, dy] = DIRS[dir];
+    let x, y;
+    const ponds = features.filter((f) => f.kind === 'pond');
+    if (ponds.length && tries < 400) {
+      const f = pick(ponds, rand);
+      if (dx) { x = dx > 0 ? f.x + f.w : f.x - 1; y = f.y + Math.floor(rand() * f.h); }
+      else { y = dy > 0 ? f.y + f.h : f.y - 1; x = f.x + Math.floor(rand() * f.w); }
+    } else { x = Math.floor(rand() * w); y = Math.floor(rand() * h); }
+    const path = [];
+    for (let k = 0; k < len; k++) path.push([x + dx * k, y + dy * k]);
+    if (path.some(([cx, cy]) => cx < 0 || cy < 0 || cx >= w || cy >= h || occ[cy * w + cx] !== -1)) continue;
+    // Keep families off each other's toes.
+    if (ducks.some((d) => d.path.some(([ox, oy]) => path.some(([cx, cy]) => Math.abs(ox - cx) + Math.abs(oy - cy) < 2)))) continue;
+    for (const [cx, cy] of path) occ[cy * w + cx] = -5 - n;
+    ducks.push({ path });
     n++;
   }
   const obstacles = [];
@@ -121,7 +163,9 @@ function genLayout(spec, rand) {
           const cells = vehicleCells(v).map(([cx, cy]) => cy * w + cx);
           if (cells.some((c) => occ[c] !== -1)) continue;
           const path = pathCells(v, w, h);
-          if (path.some((c) => occ[c] !== -1 && occ[c] !== -3)) continue;
+          if (path.some((c) => occ[c] !== -1 && occ[c] !== -3 && occ[c] > -5)) continue;
+          // Crossing a duck path is fine; driving along one would mean never getting out.
+          if (ducks.some((_, di) => path.filter((c) => occ[c] === -5 - di).length > 1)) continue;
           let blocks = 0;
           for (const p of paths) if (cells.some((c) => p.includes(c))) blocks++;
           // Favour boxing in vehicles that are already there; a vehicle that could simply roll
@@ -140,13 +184,21 @@ function genLayout(spec, rand) {
     paths.push(c.path);
     quota[len]--;
   }
-  return { w, h, vehicles, obstacles, garages };
+  return { w, h, vehicles, obstacles, garages, features, ducks };
 }
 
 function assignColours(layout, spec, rand) {
   const order = shuffle(layout.vehicles.map((_, i) => i), rand);
   const colours = shuffle(spec.colours.split(''), rand);
   order.forEach((vi, k) => { layout.vehicles[vi].color = colours[k % colours.length]; });
+  // Two-tone vehicles: the longer ones, each with a second colour for its back seats.
+  let pool = layout.vehicles.map((_, i) => i).filter((i) => layout.vehicles[i].len >= 2);
+  for (let n = 0; n < (spec.duo || 0) && pool.length; n++) {
+    const vi = weighted(pool, pool.map((i) => layout.vehicles[i].len - 1), rand);
+    pool = pool.filter((i) => i !== vi);
+    const v = layout.vehicles[vi];
+    v.color2 = pick(colours.filter((c) => c !== v.color), rand);
+  }
   // Garage stock: a short run of smaller vehicles, colours continuing the same rotation.
   let k = order.length;
   for (const g of layout.garages) {
@@ -154,6 +206,21 @@ function assignColours(layout, spec, rand) {
       g.stock.push({ len: [1, 2, 2, 3][Math.floor(rand() * 4)], color: colours[k++ % colours.length] });
     }
   }
+}
+
+/** Which bays are painted, and in which colours: the left-hand ones, in the busiest colours. */
+function bayPaint(layout, spec, rand) {
+  if (!spec.paint) return null;
+  const seats = {};
+  for (const v of layout.vehicles) seats[v.color] = (seats[v.color] || 0) + v.len;
+  let colours = Object.keys(seats);
+  const out = new Array(spec.bays).fill('');
+  for (let b = 0; b < spec.paint && colours.length; b++) {
+    const c = weighted(colours, colours.map((k) => seats[k]), rand);
+    colours = colours.filter((k) => k !== c);
+    out[b] = c;
+  }
+  return out;
 }
 
 /** Passenger counts at which the closed bays open (0 for bays that start open). */
@@ -223,19 +290,18 @@ function hiddenRuns(queue, rate, rand) {
 // Queue: play a hidden solution, emitting a passenger each time one of the docked vehicles is
 // allowed to take somebody. The real solver has the final word afterwards.
 // ---------------------------------------------------------------------------------------------
-function genQueue(layout, spec, rand, bayOpen) {
-  const sim = new Sim({ ...layout, bays: spec.bays, bayOpen, queue: '' });
+function genQueue(layout, spec, rand, bayOpen, bayColor) {
+  const sim = new Sim({ ...layout, bays: spec.bays, bayOpen, bayColor, queue: '' });
   const order = [];
   let last = null;
   let guard = 0;
   while (guard++ < 20000) {
     const docked = sim.bays.filter((b) => b >= 0).map((b) => sim.vehicles[b]);
-    const movable = sim.movable();
-    const free = sim.freeBayCount();
+    const movable = sim.movable(); // road clear and a bay to go to
     if (!docked.length && !movable.length) break;
     let doDock;
     if (!docked.length) doDock = true;
-    else if (!free || !movable.length) doDock = false;
+    else if (!movable.length) doDock = false;
     else doDock = rand() < spec.pDock;
 
     if (doDock) {
@@ -251,12 +317,14 @@ function genQueue(layout, spec, rand, bayOpen) {
       });
       const id = weighted(movable, weights, rand);
       order.push(id);
-      sim.dock(id, sim.firstFreeBay());
+      sim.dock(id, sim.bayFor(sim.vehicles[id]));
     } else {
-      const colours = [...new Set(docked.map((v) => v.color))];
+      // The colours somebody docked still has a seat for (a two-tone vehicle may have two).
+      const wants = (v) => [v.fill - v.f2 < v.cap1 ? v.color : '', v.color2 && v.f2 < v.cap - v.cap1 ? v.color2 : ''].filter(Boolean);
+      const colours = [...new Set(docked.flatMap(wants))];
       let c;
       if (last && colours.includes(last) && rand() < spec.pStick) c = last;
-      else if (rand() < spec.pLifo) c = docked.reduce((a, b) => (a.seq > b.seq ? a : b)).color;
+      else if (rand() < spec.pLifo) c = pick(wants(docked.reduce((a, b) => (a.seq > b.seq ? a : b))), rand);
       else c = pick(colours, rand);
       sim.queue += c;
       sim.boardOne(null);
@@ -292,6 +360,11 @@ function soonest(sim, colour) {
   return i < 0 ? 999 : i - sim.qi;
 }
 
+/** How long until somebody in the queue wants this vehicle (either colour of a two-tone one). */
+function soonestFor(sim, v) {
+  return v.color2 ? Math.min(soonest(sim, v.color), soonest(sim, v.color2)) : soonest(sim, v.color);
+}
+
 /** A casual player: serve the front passenger if possible, otherwise dig toward their colour. */
 function greedyMove(sim, rand, careful) {
   let movable = sim.movable();
@@ -301,11 +374,11 @@ function greedyMove(sim, rand, careful) {
     if (safe.length) movable = safe;
   }
   const need = sim.queue[sim.qi];
-  const direct = movable.filter((id) => sim.vehicles[id].color === need);
+  const direct = movable.filter((id) => serves(sim.vehicles[id], need));
   if (direct.length) return pick(direct, rand);
   let best = null;
   for (const v of sim.vehicles) {
-    if ((!v.inLot && !v.parked) || v.color !== need) continue;
+    if ((!v.inLot && !v.parked) || !serves(v, need)) continue;
     const set = digSet(sim, v);
     if (!reachable(sim, v, set)) continue;
     if (!best || set.size < best.size) best = set;
@@ -317,7 +390,7 @@ function greedyMove(sim, rand, careful) {
   // Nothing useful can be freed yet (everything wanted is clamped): mark time with whatever
   // will be wanted soonest.
   if (!best && sim.vehicles.some((v) => v.inLot && v.clamp > sim.moves)) {
-    return movable.reduce((a, b) => (soonest(sim, sim.vehicles[b].color) < soonest(sim, sim.vehicles[a].color) ? b : a));
+    return movable.reduce((a, b) => (soonestFor(sim, sim.vehicles[b]) < soonestFor(sim, sim.vehicles[a]) ? b : a));
   }
   return pick(movable, rand);
 }
@@ -334,15 +407,15 @@ function plannerMove(sim, rand) {
     if (safe.length) movable = safe;
   }
   const need = sim.queue[sim.qi];
-  const soon = (colour) => soonest(sim, colour);
+  const soon = (id) => soonestFor(sim, sim.vehicles[id]);
   const free = sim.freeBayCount();
   let best = null;
   for (const v of sim.vehicles) {
-    if ((!v.inLot && !v.parked) || v.color !== need) continue;
+    if ((!v.inLot && !v.parked) || !serves(v, need)) continue;
     const set = digSet(sim, v);
     if (!reachable(sim, v, set)) continue;
     let wait = 0;
-    for (const id of set) wait += soon(sim.vehicles[id].color);
+    for (const id of set) wait += soon(id);
     const cost = (set.size + 1 > free ? 1000 : 0) + set.size * 12 + wait + rand() * 4;
     if (!best || cost < best.cost) best = { v, set, cost };
   }
@@ -351,11 +424,11 @@ function plannerMove(sim, rand) {
     const c = movable.filter((id) => best.set.has(id));
     if (c.length) {
       // Pull the blocker whose passengers arrive soonest.
-      c.sort((a, b) => soon(sim.vehicles[a].color) - soon(sim.vehicles[b].color));
+      c.sort((a, b) => soon(a) - soon(b));
       return c[0];
     }
   }
-  if (!best) return movable.reduce((a, b) => (soon(sim.vehicles[b].color) < soon(sim.vehicles[a].color) ? b : a));
+  if (!best) return movable.reduce((a, b) => (soon(b) < soon(a) ? b : a));
   return pick(movable, rand);
 }
 
@@ -407,12 +480,17 @@ function candidate(spec, seed) {
     const want = (spec.mix[1] || 0) + (spec.mix[2] || 0) + (spec.mix[3] || 0) + (spec.mix[4] || 0);
     if (layout.vehicles.length < want - (spec.slack ?? 1)) return null;
     if (layout.garages.length < (spec.garages || 0)) return null;
+    if (layout.features.length < (spec.features || []).length || layout.ducks.length < (spec.ducks || 0)) return null;
     assignColours(layout, spec, rand);
     const bayOpen = bayOpening(layout, spec);
-    const q = genQueue(layout, spec, rand, bayOpen);
+    const bayColor = bayPaint(layout, spec, rand);
+    const q = genQueue(layout, spec, rand, bayOpen, bayColor);
     level = { w: spec.w, h: spec.h, bays: spec.bays, vehicles: layout.vehicles, obstacles: layout.obstacles, queue: q.queue };
     if (layout.garages.length) level.garages = layout.garages;
+    if (layout.features.length) level.features = layout.features;
+    if (layout.ducks.length) level.ducks = layout.ducks;
     if (bayOpen) level.bayOpen = bayOpen;
+    if (bayColor) level.bayColor = bayColor;
     if (spec.clamps || spec.locks) addHolds(level, q.order, spec, rand);
     // The order the queue was written for nearly always wins as-is; that is the cheapest proof.
     if (replayWins(level, q.order)) solution = q.order;
@@ -442,6 +520,10 @@ function candidate(spec, seed) {
 function ascii(level) {
   const g = Array.from({ length: level.h }, () => Array.from({ length: level.w }, () => ' . '));
   for (const o of level.obstacles) g[o.y][o.x] = ' # ';
+  for (const f of level.features || []) {
+    for (let y = f.y; y < f.y + f.h; y++) for (let x = f.x; x < f.x + f.w; x++) g[y][x] = f.kind === 'pond' ? ' ~ ' : ' " ';
+  }
+  for (const d of level.ducks || []) d.path.forEach(([x, y], k) => { g[y][x] = k ? ' , ' : ' d '; });
   for (const gar of level.garages || []) {
     for (const [cx, cy] of garageLane(gar, level.w, level.h)) g[cy][cx] = ' : ';
     g[gar.y][gar.x] = ` @${{ N: '^', E: '>', S: 'v', W: '<' }[gar.dir]}`;
@@ -451,7 +533,11 @@ function ascii(level) {
     const [nx, ny] = noseCell(v);
     for (const [cx, cy] of vehicleCells(v)) {
       const nose = cx === nx && cy === ny;
-      g[cy][cx] = ` ${nose ? v.color.toUpperCase() : v.color}${nose ? arrow[v.dir] : (v.dir === 'N' || v.dir === 'S' ? '|' : '-')}`;
+      // the back half of a two-tone vehicle shows its second colour
+      const k = vehicleCells(v).findIndex(([ax, ay]) => ax === cx && ay === cy);
+      const front = v.dir === 'E' || v.dir === 'S' ? k >= v.len - Math.ceil(v.len / 2) : k < Math.ceil(v.len / 2);
+      const col = v.color2 && !front ? v.color2 : v.color;
+      g[cy][cx] = ` ${nose ? col.toUpperCase() : col}${nose ? arrow[v.dir] : (v.dir === 'N' || v.dir === 'S' ? '|' : '-')}`;
     }
   });
   return g.map((r) => r.join('')).join('\n');
@@ -463,6 +549,8 @@ function ascii(level) {
 const TRIES_SCALE = Number(process.env.TRIES || 1);
 // Shared tuning for the later levels.
 const LATE = { jam: 4, pDock: 0.65, pStick: 0.6, pLifo: 0.7, clampMax: 20 };
+const POND = (w, h) => ({ kind: 'pond', w, h });
+const GARDEN = (w, h) => ({ kind: 'garden', w, h });
 
 const SPECS = [
   {
@@ -517,10 +605,36 @@ const SPECS = [
   { name: 'Gridlock', w: 10, h: 12, bays: 7, repairs: [0.25, 0.55], garages: 2, stock: 5, mix: { 1: 8, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 5, locks: 3, clamps: 6, hidden: 0.3, mystery: 7, ...LATE, pDock: 0.75, target: 0.22, tries: 90, slack: 4 },
   { name: 'Standstill', w: 10, h: 13, bays: 7, repairs: [0.3, 0.6], garages: 3, stock: 4, mix: { 1: 9, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 6, locks: 3, clamps: 6, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.5, target: 0.18, tries: 90, slack: 4 },
   { name: 'Grand Finale', w: 10, h: 13, bays: 7, repairs: [0.3, 0.6], garages: 3, stock: 5, mix: { 1: 9, 2: 20, 3: 8, 4: 5 }, colours: 'rbygpoc', obstacles: 6, locks: 3, clamps: 7, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.15, tries: 90, slack: 5 },
+
+  // ---- Levels 33-50: four more ideas, three levels each, then everything together. ----
+  // Landmarks: ponds and gardens to find a way round
+  { name: 'Duck Pond', w: 9, h: 11, bays: 6, features: [POND(3, 2)], mix: { 1: 6, 2: 16, 3: 7, 4: 3 }, colours: 'rbygpo', obstacles: 3, clamps: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 3 },
+  { name: 'Winter Garden', w: 10, h: 11, bays: 6, features: [GARDEN(2, 3), GARDEN(2, 2)], mix: { 1: 7, 2: 17, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 2, hidden: 0.25, ...LATE, pDock: 0.6, target: 0.38, tries: 90, slack: 4 },
+  { name: 'Snow Day', w: 10, h: 12, bays: 6, features: [POND(3, 3), GARDEN(2, 2), GARDEN(2, 2)], garages: 2, stock: 4, mix: { 1: 7, 2: 16, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, clamps: 4, mystery: 5, ...LATE, pDock: 0.6, target: 0.3, tries: 90, slack: 5 },
+  // Two-tone vehicles
+  { name: 'Two-Tone', w: 9, h: 10, bays: 5, duo: 4, mix: { 1: 5, 2: 15, 3: 6, 4: 3 }, colours: 'rbygp', obstacles: 4, ...LATE, pDock: 0.45, target: 0.5, tries: 100, slack: 3 },
+  { name: 'Car Share', w: 9, h: 11, bays: 6, duo: 7, features: [GARDEN(2, 2)], mix: { 1: 6, 2: 16, 3: 7, 4: 3 }, colours: 'rbygpo', obstacles: 4, clamps: 4, ...LATE, pDock: 0.45, target: 0.4, tries: 90, slack: 4 },
+  { name: 'Mix & Match', w: 10, h: 12, bays: 7, duo: 9, features: [POND(2, 3)], mix: { 1: 8, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, locks: 3, hidden: 0.3, mystery: 5, ...LATE, pDock: 0.6, target: 0.3, tries: 90, slack: 5 },
+  // Painted bays
+  { name: 'Reserved', w: 9, h: 11, bays: 6, paint: 2, mix: { 1: 6, 2: 17, 3: 7, 4: 4 }, colours: 'rbygpo', obstacles: 5, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 3 },
+  { name: 'Permit Holders', w: 10, h: 11, bays: 7, paint: 2, duo: 5, features: [GARDEN(2, 2)], mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, clamps: 4, ...LATE, pDock: 0.6, target: 0.36, tries: 90, slack: 4 },
+  { name: 'Colour Coded', w: 10, h: 12, bays: 7, paint: 3, duo: 4, mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, hidden: 0.3, ...LATE, pDock: 0.75, target: 0.28, tries: 90, slack: 5 },
+  // Ducks crossing
+  { name: 'Ducks Crossing', w: 9, h: 11, bays: 6, features: [POND(3, 2)], ducks: 1, mix: { 1: 6, 2: 15, 3: 6, 4: 3 }, colours: 'rbygpo', obstacles: 3, ...LATE, pDock: 0.6, target: 0.45, tries: 100, slack: 4 },
+  { name: 'Mind the Ducks', w: 10, h: 11, bays: 6, features: [POND(2, 2), POND(2, 2)], ducks: 2, duo: 4, mix: { 1: 7, 2: 16, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, clamps: 4, ...LATE, pDock: 0.6, target: 0.35, tries: 90, slack: 5 },
+  { name: 'Country Lane', w: 10, h: 12, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, paint: 2, mix: { 1: 8, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, mystery: 6, ...LATE, pDock: 0.6, target: 0.28, tries: 90, slack: 5 },
+  // Everything at once
+  { name: 'Rush Hour', w: 10, h: 12, bays: 7, features: [POND(2, 2), GARDEN(2, 2)], ducks: 1, duo: 6, paint: 1, mix: { 1: 8, 2: 18, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 3, clamps: 5, hidden: 0.3, ...LATE, pDock: 0.6, target: 0.25, tries: 90, slack: 5 },
+  { name: 'Christmas Market', w: 10, h: 12, bays: 7, repairs: [0.3], features: [GARDEN(2, 2), GARDEN(2, 2)], duo: 4, paint: 1, garages: 2, stock: 4, mix: { 1: 8, 2: 17, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 2, clamps: 5, mystery: 6, ...LATE, pDock: 0.45, target: 0.22, tries: 90, slack: 6 },
+  { name: 'Snowed In', w: 10, h: 13, bays: 7, features: [POND(3, 3)], ducks: 2, duo: 5, paint: 2, mix: { 1: 9, 2: 19, 3: 8, 4: 4 }, colours: 'rbygpoc', obstacles: 4, locks: 3, clamps: 6, hidden: 0.3, mystery: 7, ...LATE, pDock: 0.6, target: 0.2, tries: 90, slack: 6 },
+  { name: "New Year's Eve", w: 10, h: 13, bays: 7, repairs: [0.3], features: [GARDEN(2, 3), POND(2, 2)], ducks: 1, duo: 6, paint: 1, garages: 2, stock: 4, mix: { 1: 9, 2: 18, 3: 7, 4: 4 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 6, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.17, tries: 90, slack: 7 },
+  { name: 'Spring Clean', w: 10, h: 13, bays: 7, features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 5, mix: { 1: 9, 2: 17, 3: 7, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 3, clamps: 7, hidden: 0.35, mystery: 8, ...LATE, pDock: 0.6, target: 0.15, tries: 90, slack: 7 },
+  { name: 'The Last Stop', w: 10, h: 13, bays: 7, repairs: [0.3], features: [POND(3, 2), GARDEN(2, 2)], ducks: 2, duo: 6, paint: 2, garages: 2, stock: 4, mix: { 1: 9, 2: 17, 3: 6, 4: 3 }, colours: 'rbygpoc', obstacles: 3, locks: 4, clamps: 7, hidden: 0.4, mystery: 9, ...LATE, pDock: 0.75, target: 0.12, tries: 100, slack: 8 },
 ];
 
-// The first twelve levels are finished and played; `write` leaves them exactly as they are.
-const FROZEN = 12;
+// Levels 1-32 are finished and played, and players' stars are stored against them: `write`
+// leaves them exactly as they are.
+const FROZEN = 32;
 
 function build(index, verbose) {
   // SPEC='{"bays":6}' overrides fields of the chosen level while exploring.
@@ -542,7 +656,7 @@ function build(index, verbose) {
     console.log(`\n== L${index + 1} ${spec.name}: ${cands.length}/${tries} valid; avg greedy ${avg((c) => c.m.greedy)} planner ${avg((c) => c.m.planner)} random ${avg((c) => c.m.random)} n ${avg((c) => c.m.n)}`);
     for (const c of cands.slice(0, 3)) console.log(JSON.stringify(c.m));
     console.log(ascii(cands[0].level));
-    console.log(cands[0].level.queue, `(${cands[0].level.queue.length})`);
+    console.log(cands[0].level.queue, `(${cands[0].level.queue.length})`, cands[0].level.bayColor ? `painted bays: ${cands[0].level.bayColor.map((c) => c || '-').join('')}` : '');
   }
   const best = cands[0];
   const level = best.level;
@@ -550,7 +664,7 @@ function build(index, verbose) {
   // that already carries a clamp, padlock or key.
   if (spec.mystery) {
     const sim = new Sim(level);
-    const plain = (v) => v.id < level.vehicles.length && !v.clamp && v.lock < 0 && v.key < 0;
+    const plain = (v) => v.id < level.vehicles.length && !v.clamp && v.lock < 0 && v.key < 0 && !v.color2;
     const buried = sim.vehicles.filter((v) => plain(v) && !sim.canExit(v))
       .map((v) => ({ id: v.id, d: digSet(sim, v).size }))
       .sort((a, b) => b.d - a.d);
@@ -620,6 +734,7 @@ if (cmd === 'debug') {
 
   const veh = (v) => {
     let t = `{ x: ${v.x}, y: ${v.y}, len: ${v.len}, dir: '${v.dir}', color: '${v.color}'`;
+    if (v.color2) t += `, color2: '${v.color2}'`;
     if (v.mystery) t += ', mystery: true';
     if (v.clamp) t += `, clamp: ${v.clamp}`;
     if (v.lock !== undefined) t += `, lock: ${v.lock}`;
@@ -629,11 +744,14 @@ if (cmd === 'debug') {
   const body = levels.map((l) => {
     let t = `  {\n    name: ${JSON.stringify(l.name)},\n    w: ${l.w}, h: ${l.h}, bays: ${l.bays},\n`;
     if (l.bayOpen) t += `    bayOpen: [${l.bayOpen.join(', ')}],\n`;
+    if (l.bayColor) t += `    bayColor: [${l.bayColor.map((c) => `'${c}'`).join(', ')}],\n`;
     t += `    vehicles: [\n${l.vehicles.map((v) => `      ${veh(v)},`).join('\n')}\n    ],\n`;
     t += `    obstacles: [${l.obstacles.map((o) => `{ x: ${o.x}, y: ${o.y} }`).join(', ')}],\n`;
     if (l.garages) {
       t += `    garages: [\n${l.garages.map((g) => `      { x: ${g.x}, y: ${g.y}, dir: '${g.dir}', stock: [${g.stock.map((st) => `{ len: ${st.len}, color: '${st.color}' }`).join(', ')}] },`).join('\n')}\n    ],\n`;
     }
+    if (l.features) t += `    features: [${l.features.map((f) => `{ x: ${f.x}, y: ${f.y}, w: ${f.w}, h: ${f.h}, kind: '${f.kind}' }`).join(', ')}],\n`;
+    if (l.ducks) t += `    ducks: [${l.ducks.map((d) => `{ path: [${d.path.map((c) => `[${c[0]}, ${c[1]}]`).join(', ')}] }`).join(', ')}],\n`;
     t += `    queue: '${l.queue}',\n`;
     if (l.hidden) t += `    hidden: [${l.hidden.map((r) => `[${r[0]}, ${r[1]}]`).join(', ')}],\n`;
     t += `    solution: [${l.solution.join(', ')}],\n  },`;
