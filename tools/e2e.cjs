@@ -182,6 +182,48 @@ function serve() {
     await page.close();
   }
 
+  // "How to play" in the menu brings the explainer cards back for whatever is on the level.
+  {
+    const page = await open('?level=42&unlock&speed=8');
+    await dismissIntro(page);
+    const guide = () => page.evaluate(() => {
+      const shown = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.getAttribute('aria-hidden') !== 'true').map((e) => e.textContent);
+      const r = document.getElementById('m-more').getBoundingClientRect();
+      return { open: !document.getElementById('modal').hidden, tag: document.getElementById('guide-tag').textContent, titles: shown('#card h2'), texts: shown('#card p.sub'), next: [Math.round(r.left), Math.round(r.top)] };
+    });
+    await page.click('#btn-back');
+    await page.click('#btn-guide');
+    await page.waitForTimeout(600); // let the card finish popping in before measuring it
+    const first = await guide();
+    check(first.open && first.titles.join() === 'Ducks crossing' && /waddle/.test(first.texts.join()), 'How to play opens on the newest thing on the level (ducks on level 42)');
+    const total = Number((first.tag.match(/of (\d+)/) || [])[1]);
+    const titles = [first.titles[0]];
+    let still = true;
+    for (let i = 1; i < total; i++) {
+      await page.click('#m-more');
+      const g = await guide();
+      titles.push(g.titles.join());
+      if (g.next.join() !== first.next.join()) still = false;
+    }
+    check(total === 7 && titles.join('|') === 'Ducks crossing|Ponds & gardens|Coaches|Roadworks|Bubble cars|Buses|The basics', `it lists what is on the level, newest first: ${titles.join(', ')}`);
+    check(still, 'the buttons stay in the same place on every page');
+    await page.click('#m-more');
+    const round = (await guide()).titles.join();
+    await page.click('#m-prev');
+    check(round === 'Ducks crossing' && (await guide()).titles.join() === 'The basics', 'Next and Previous go round in a loop');
+    await page.click('#m-ok');
+    const after = await page.evaluate(() => ({ modal: !document.getElementById('modal').hidden, moves: window.__mtj.game.sim.moves, status: window.__mtj.game.sim.status, seen: Object.keys(window.__mtj.save.seen).length }));
+    check(!after.modal && after.moves === 0 && after.status === 'playing', 'closing it returns to the level untouched');
+    await page.close();
+    // The first level has nothing special: just the basics, and no page buttons.
+    const p1 = await open('?level=1&speed=8');
+    await p1.click('#btn-back');
+    await p1.click('#btn-guide');
+    const basics = await p1.evaluate(() => ({ title: [...document.querySelectorAll('#card h2')].map((e) => e.textContent).join(), pager: !!document.getElementById('m-more'), tag: document.getElementById('guide-tag').textContent }));
+    check(basics.title === 'The basics' && !basics.pager && basics.tag === 'How to play', 'level 1: How to play shows the basics on their own');
+    await p1.close();
+  }
+
   // Later-level twists: clamped and padlocked vehicles refuse to move, hints still work.
   {
     const page = await open('?level=22&unlock&speed=4');

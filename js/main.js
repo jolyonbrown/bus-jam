@@ -54,6 +54,33 @@ const INTROS = {
   38: { key: 'paint', tag: 'New twist', title: 'Painted bays', text: 'A painted bay only takes vehicles of its own colour, and they always park there when it is free. Everyone else needs a plain bay.', art: 'paint' },
   41: { key: 'ducks', tag: 'New hazard', title: 'Ducks crossing', text: 'Nobody drives through a family of ducks. They waddle one space along their path each time a vehicle leaves, so sometimes it pays to wait.', art: 'ducks' },
 };
+/** The last page of "How to play": the rules every level shares. */
+const BASICS = { key: 'basics', title: 'The basics', text: 'Tap a vehicle with a clear road and it parks in a bay. Passengers board their own colour, and a full vehicle drives away. Run out of bays and you\'re jammed!', art: 'basics' };
+
+/** The explainer cards for everything on a level: newest first, the basics last. */
+function guideFor(i) {
+  const lv = LEVELS[i];
+  const all = lv.vehicles.concat(...(lv.garages || []).map((g) => g.stock));
+  const has = {
+    bus: all.some((v) => v.len === 3),
+    bubble: all.some((v) => v.len === 1),
+    cones: (lv.obstacles || []).length > 0,
+    mystery: all.some((v) => v.mystery),
+    coach: all.some((v) => v.len === 4),
+    clamp: all.some((v) => v.clamp),
+    hidden: (lv.hidden || []).length > 0,
+    lock: all.some((v) => v.lock !== undefined),
+    repairs: (lv.bayOpen || []).some((n) => n > 0),
+    garage: (lv.garages || []).length > 0,
+    pond: (lv.features || []).length > 0,
+    duo: all.some((v) => v.color2),
+    paint: (lv.bayColor || []).some(Boolean),
+    ducks: (lv.ducks || []).length > 0,
+  };
+  const cards = Object.keys(INTROS).map(Number).sort((a, b) => b - a).map((k) => INTROS[k]).filter((c) => has[c.key]);
+  cards.push(BASICS);
+  return cards;
+}
 const FAIL_TIPS = [
   'Read the queue from the front: the next few colours tell you which vehicles to free.',
   'Every parked vehicle holds a bay until it is full. Don\'t bring out colours nobody is waiting for yet.',
@@ -318,7 +345,43 @@ function openModal(html) {
   const first = $('card').querySelector('.btn');
   if (first) first.focus({ preventScroll: true });
 }
-function closeModal() { $('modal').hidden = true; }
+function closeModal() { $('modal').hidden = true; guide = null; }
+
+// "How to play" (in the menu): the explainer cards for this level, to flip through.
+let guide = null;
+function showGuide() {
+  const cards = guideFor(current);
+  const page = (c, i, tag) => `<${tag} class="${tag === 'p' ? 'sub' : ''}" data-page="${i}" aria-hidden="${i > 0}">${tag === 'p' ? c.text : c.title}</${tag}>`;
+  openModal(`
+    <span class="tag" id="guide-tag"></span>
+    <div class="stack">${cards.map((c, i) => page(c, i, 'h2')).join('')}</div>
+    <canvas class="art" id="intro-art" width="440" height="260"></canvas>
+    <div class="stack">${cards.map((c, i) => page(c, i, 'p')).join('')}</div>
+    <div class="actions">
+      <button class="btn" id="m-ok">Got it!</button>
+      ${cards.length > 1 ? '<div class="row"><button class="btn plain" id="m-prev">‹ Previous</button><button class="btn plain" id="m-more">Next ›</button></div>' : ''}
+    </div>`);
+  // A long title is shrunk to fit on one line, so every page is the same height.
+  for (const h of $('card').querySelectorAll('.stack h2')) {
+    for (let size = 33; h.scrollWidth > h.clientWidth && size >= 22; size--) h.style.fontSize = `${size}px`;
+  }
+  guide = { cards, at: 0 };
+  flipGuide(0);
+  $('m-ok').addEventListener('click', () => { audio.play('click'); closeModal(); });
+  if (cards.length > 1) {
+    $('m-prev').addEventListener('click', () => { audio.play('click'); flipGuide(-1); });
+    $('m-more').addEventListener('click', () => { audio.play('click'); flipGuide(1); });
+  }
+}
+/** Turn the page (it goes round and round). */
+function flipGuide(step) {
+  if (!guide) return;
+  const n = guide.cards.length;
+  guide.at = (guide.at + step + n) % n;
+  for (const el of $('card').querySelectorAll('[data-page]')) el.setAttribute('aria-hidden', String(Number(el.dataset.page) !== guide.at));
+  $('guide-tag').textContent = n > 1 ? `On this level · ${guide.at + 1} of ${n}` : 'How to play';
+  drawIntroArt(guide.cards[guide.at].art);
+}
 
 function showIntro(intro) {
   openModal(`
@@ -413,13 +476,17 @@ function drawMascots() {
 
 function drawIntroArt(kind) {
   const c = $('intro-art');
+  c.width = 440; // wipes the last picture and anything it left set
   const ctx = c.getContext('2d');
   const u = 92;
   const look = (n) => ({ look: D.makeLook(n), pop: 1 });
   ctx.fillStyle = '#5e6474';
   D.rr(ctx, 6, 6, c.width - 12, c.height - 12, 34);
   ctx.fill();
-  if (kind === 'bus') {
+  if (kind === 'basics') {
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 142, y: 152, ang: 0, u: u * 1.15, seats: [look(1), look(2)], arrow: 1 });
+    for (let i = 0; i < 3; i++) D.drawPerson(ctx, 292 + i * 50, 186, 24, { pal: [D.PALETTE.r, D.PALETTE.r, D.PALETTE.b][i], look: D.makeLook(40 + i), mood: 'happy' });
+  } else if (kind === 'bus') {
     D.drawVehicle(ctx, { len: 3, pal: D.PALETTE.g, x: 220, y: 150, ang: 0, u, seats: [look(1), look(2), look(3), look(4)], arrow: 1 });
   } else if (kind === 'bubble') {
     D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.p, x: 130, y: 150, ang: 0, u: u * 1.25, seats: [look(1)], arrow: 1 });
@@ -537,6 +604,11 @@ $('btn-back').addEventListener('click', (e) => {
   $('sound-menu').hidden = !$('sound-menu').hidden;
 });
 $('btn-to-levels').addEventListener('click', () => { audio.play('click'); showLevels(); });
+$('btn-guide').addEventListener('click', () => {
+  audio.play('click');
+  $('sound-menu').hidden = true;
+  if (mode === 'play' && $('modal').hidden) showGuide();
+});
 $('btn-undo').addEventListener('click', () => { audio.play('click'); doUndo(); });
 $('btn-restart').addEventListener('click', () => {
   audio.play('click');
@@ -576,8 +648,11 @@ $('chip-sfx').addEventListener('click', () => { save.sfx = !save.sfx; applySound
 $('chip-music').addEventListener('click', () => { save.music = !save.music; applySound(); });
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+  if (guide && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    flipGuide(e.key === 'ArrowLeft' ? -1 : 1);
+  } else if (e.key === 'Escape') {
     if (!$('sound-menu').hidden) $('sound-menu').hidden = true;
+    else if (guide) closeModal();
     else if (mode === 'play' && $('modal').hidden) showLevels();
     else if (mode === 'levels') showTitle();
   } else if (mode === 'play' && (e.key === 'u' || e.key === 'U' || ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')))) {
@@ -586,6 +661,7 @@ window.addEventListener('keydown', (e) => {
   } else if (mode === 'play' && $('modal').hidden) {
     if (e.key === 'r' || e.key === 'R') $('btn-restart').click();
     else if (e.key === 'h' || e.key === 'H') $('btn-hint').click();
+    else if (e.key === '?') showGuide();
   }
 });
 

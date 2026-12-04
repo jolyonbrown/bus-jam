@@ -26,7 +26,8 @@ board, you are jammed.
 | Hint | Lightbulb | `H` |
 | Undo last move | Curved arrow | `U` or `Ctrl`+`Z` |
 | Restart level | Circular arrow | `R` |
-| Menu (level select, sound, bigger passengers) | ☰ | `Esc` goes back |
+| Menu (level select, how to play, sound, bigger passengers) | ☰ | `Esc` goes back |
+| How to play | ☰, then **How to play** | `?` |
 
 ## What's in it
 
@@ -60,6 +61,8 @@ park with 57 vehicles and 234 passengers.
   "Jammed!" dialog.
 - **Hints** come from a real solver. It also says when a position can no longer be won.
 - **Stars:** three for winning first time without a hint or an undo; each of those costs one.
+- **How to play**, in the ☰ menu, brings back the explainer card for everything on the level
+  you are playing: the newest twist first, then the rest to flip through, ending with the basics.
 
 **Seasons and weather**
 
