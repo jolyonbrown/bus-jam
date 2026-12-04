@@ -7,9 +7,27 @@
 //   lock/key   a padlocked vehicle cannot move until the vehicle carrying its key has left
 //   bayOpen    a bay stays closed until that many passengers have boarded
 //   garages    a building that rolls out its stock of vehicles one at a time, in order
+//   features   ponds and gardens: solid ground nothing can drive across
+//   color2     a two-tone vehicle: its front seats take one colour of passenger, its back seats another
+//   bayColor   a painted bay only takes vehicles of its own colour
+//   ducks      a family of ducks that waddles one square along its path each time a vehicle leaves
+//              the car park; nothing can drive through the square they are on
 
 export const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 export const SEATS_PER_CELL = 2;
+
+/** How many of a two-tone vehicle's seats (the front ones) belong to its first colour. */
+export function frontSeats(len) { return 2 * Math.ceil(len / 2); }
+
+/** Does this vehicle carry passengers of this colour? */
+export function serves(v, colour) { return v.color === colour || v.color2 === colour; }
+
+/** Which square of its path a duck family stands on after `moves` departures: there and back. */
+export function duckStep(n, moves) {
+  if (n < 2) return 0;
+  const k = moves % (2 * (n - 1));
+  return k < n ? k : 2 * (n - 1) - k;
+}
 
 /** Cells covered by a vehicle. (x, y) is always the top-left cell of its footprint. */
 export function vehicleCells(v) {
@@ -45,13 +63,17 @@ export class Sim {
     this.tok = {};
     const make = (v, id, extra) => ({
       tok: this.tok,
-      id, x: v.x, y: v.y, len: v.len, dir: v.dir, color: v.color,
-      cap: v.len * SEATS_PER_CELL, fill: 0, inLot: true, parked: false, gone: false, bay: -1, seq: -1,
+      id, x: v.x, y: v.y, len: v.len, dir: v.dir, color: v.color, color2: v.color2 || '',
+      cap: v.len * SEATS_PER_CELL, cap1: v.color2 ? frontSeats(v.len) : v.len * SEATS_PER_CELL,
+      fill: 0, f2: 0, inLot: true, parked: false, gone: false, bay: -1, seq: -1,
       clamp: v.clamp || 0, lock: v.lock ?? -1, key: v.key ?? -1, garage: -1, ...extra,
     });
     this.vehicles = level.vehicles.map((v, id) => make(v, id));
     this.occ = new Int16Array(this.w * this.h).fill(-1);
     for (const o of level.obstacles || []) this.occ[o.y * this.w + o.x] = -2;
+    for (const f of level.features || []) {
+      for (let y = f.y; y < f.y + f.h; y++) for (let x = f.x; x < f.x + f.w; x++) this.occ[y * this.w + x] = -2;
+    }
     this.garages = (level.garages || []).map((g, gi) => {
       this.occ[g.y * this.w + g.x] = -2;
       const ids = g.stock.map((s) => {
@@ -69,9 +91,13 @@ export class Sim {
     this.keyOut = this.keyHolder.map(() => false);
     this.bays = new Array(level.bays).fill(-1);
     this.bayOpen = level.bayOpen || null;
+    this.bayColor = level.bayColor || null;
     this.qi = 0;
     this.seq = 0;
     this.moves = 0;
+    // Ducks are marked on the grid (-4) wherever they currently stand.
+    this.ducks = (level.ducks || []).map((d) => d.path.map(([x, y]) => y * this.w + x));
+    for (const path of this.ducks) this.occ[path[0]] = -4;
     this.lotCount = this.vehicles.length; // everything still to leave, garage stock included
     this.status = 'playing';
     this.spawn(null);
@@ -91,6 +117,8 @@ export class Sim {
     s.keyOut = this.keyOut.length ? this.keyOut.slice() : this.keyOut;
     s.bays = this.bays.slice();
     s.bayOpen = this.bayOpen;
+    s.bayColor = this.bayColor;
+    s.ducks = this.ducks;
     s.qi = this.qi; s.seq = this.seq; s.moves = this.moves;
     s.lotCount = this.lotCount; s.status = this.status;
     return s;
@@ -115,7 +143,7 @@ export class Sim {
       cx += dx; cy += dy;
       if (cx < 0 || cy < 0 || cx >= this.w || cy >= this.h) return null;
       const o = this.occ[cy * this.w + cx];
-      if (o !== -1) return { id: o, dist, obstacle: o === -2, x: cx, y: cy };
+      if (o !== -1) return { id: o, dist, obstacle: o === -2, duck: o === -4, x: cx, y: cy };
       dist++;
     }
   }
@@ -123,7 +151,7 @@ export class Sim {
   /**
    * Vehicles that have to leave before this one can: whatever is parked in its way, whoever
    * carries its key, or the vehicle ahead of it in the same garage. `out.never` is set when
-   * something immovable is in the way.
+   * something immovable is in the way. (Ducks are ignored: they move on by themselves.)
    */
   prereqs(v) {
     const out = [];
@@ -167,7 +195,7 @@ export class Sim {
     const free = this.freeBayCount();
     let best = null, bestCost = Infinity;
     for (const v of this.vehicles) {
-      if (v.color !== need || !(v.inLot || v.parked)) continue;
+      if (!serves(v, need) || !(v.inLot || v.parked)) continue;
       const set = this.digSet(v);
       if (set.never) continue;
       // A clamp needs a number of departures, whichever vehicles they are.
@@ -186,18 +214,45 @@ export class Sim {
     return null;
   }
 
+  /** Is the road out clear? (Whether there is a bay to go to is a separate question.) */
   canExit(v) {
     return v.inLot && this.held(v) === null && this.blocker(v) === null;
   }
 
+  /** Every vehicle that can be sent out right now: road clear and a bay it may use. */
   movable() {
     const out = [];
-    for (const v of this.vehicles) if (v.inLot && this.held(v) === null && this.blocker(v) === null) out.push(v.id);
+    // Without painted bays, any free bay suits any vehicle.
+    const anyBay = this.bayColor ? -1 : this.firstFreeBay();
+    if (!this.bayColor && anyBay < 0) return out;
+    for (const v of this.vehicles) {
+      if (v.inLot && this.held(v) === null && this.blocker(v) === null && (anyBay >= 0 || this.bayFor(v) >= 0)) out.push(v.id);
+    }
     return out;
   }
 
   bayIsOpen(b) {
     return !this.bayOpen || this.qi >= this.bayOpen[b];
+  }
+
+  /** May this vehicle use this bay? A painted bay only takes its own colour. */
+  bayFits(b, v) {
+    const c = this.bayColor && this.bayColor[b];
+    return !c || c === v.color || c === v.color2;
+  }
+
+  /**
+   * The bay a vehicle would take: a free bay painted in its colour if there is one (that keeps
+   * the plain bays for everybody else), otherwise the first free plain bay. -1 when none.
+   */
+  bayFor(v) {
+    let plain = -1;
+    for (let b = 0; b < this.bays.length; b++) {
+      if (this.bays[b] >= 0 || !this.bayIsOpen(b)) continue;
+      const c = this.bayColor && this.bayColor[b];
+      if (!c) { if (plain < 0) plain = b; } else if (c === v.color || c === v.color2) return b;
+    }
+    return plain;
   }
 
   freeBayCount() {
@@ -249,6 +304,10 @@ export class Sim {
     this.bays[bay] = id;
     this.lotCount--;
     this.moves++;
+    for (const path of this.ducks) {
+      this.occ[path[duckStep(path.length, this.moves - 1)]] = -1;
+      this.occ[path[duckStep(path.length, this.moves)]] = -4;
+    }
     if (v.key >= 0) this.keyOut[v.key] = true;
     this.spawn(events);
   }
@@ -261,7 +320,8 @@ export class Sim {
     for (const b of this.bays) {
       if (b < 0) continue;
       const u = this.vehicles[b];
-      if (u.color !== c) continue;
+      // A two-tone vehicle has so many seats for each of its colours.
+      if (!((u.color === c && u.fill - u.f2 < u.cap1) || (u.color2 === c && u.f2 < u.cap - u.cap1))) continue;
       // Fill the fullest matching vehicle first; ties go to whoever docked earlier.
       if (!best || u.cap - u.fill < best.cap - best.fill ||
           (u.cap - u.fill === best.cap - best.fill && u.seq < best.seq)) best = u;
@@ -274,7 +334,10 @@ export class Sim {
     const target = this.boardingTarget();
     if (!target) return false;
     const u = this.own(target.id);
-    if (events) events.push({ t: 'board', qi: this.qi, id: u.id, seat: u.fill });
+    // Front seats are for the first colour, back seats for the second.
+    const front = u.color === this.queue[this.qi] && u.fill - u.f2 < u.cap1;
+    if (events) events.push({ t: 'board', qi: this.qi, id: u.id, seat: front ? u.fill - u.f2 : u.cap1 + u.f2 });
+    if (!front) u.f2++;
     u.fill++;
     this.qi++;
     if (u.fill === u.cap) {
@@ -294,8 +357,8 @@ export class Sim {
     const v = this.vehicles[id];
     if (this.status !== 'playing' || !v || !this.canExit(v)) return null;
     let bay = -1;
-    if (preferBay !== undefined && this.bays[preferBay] === -1 && this.bayIsOpen(preferBay)) bay = preferBay;
-    else bay = this.firstFreeBay();
+    if (preferBay !== undefined && this.bays[preferBay] === -1 && this.bayIsOpen(preferBay) && this.bayFits(preferBay, v)) bay = preferBay;
+    else bay = this.bayFor(v);
     if (bay < 0) return null;
 
     const events = [{ t: 'exit', id, bay }];
@@ -304,7 +367,7 @@ export class Sim {
 
     if (this.lotCount === 0 && this.qi === this.queue.length && this.bays.every((b) => b < 0)) {
       this.status = 'won';
-    } else if (this.freeBayCount() === 0 || this.movable().length === 0) {
+    } else if (this.movable().length === 0) {
       this.status = 'stuck';
     }
     return events;
@@ -312,11 +375,12 @@ export class Sim {
 
   /**
    * Compact identity of the position. Everything else (queue index, clamps, keys, open bays,
-   * what each garage rolls out next) follows from which vehicles are where.
+   * what each garage rolls out next, where the ducks have got to) follows from which vehicles
+   * are where and how full the docked ones are.
    */
   key() {
     let k = '';
-    for (const v of this.vehicles) k += v.inLot ? 'L' : v.parked ? 'P' : v.gone ? 'G' : String.fromCharCode(48 + v.fill);
+    for (const v of this.vehicles) k += v.inLot ? 'L' : v.parked ? 'P' : v.gone ? 'G' : String.fromCharCode(48 + v.fill + 16 * v.f2);
     return k;
   }
 }
@@ -343,7 +407,7 @@ export function solve(start, maxNodes = 300000, budgetMs = 0) {
     const plan = sim.frontPlan();
     if (!plan) { dead.add(key); return false; }
     const need = sim.queue[sim.qi];
-    const rank = (id) => (sim.vehicles[id].color === need ? 2 : plan.has(id) ? 1 : 0);
+    const rank = (id) => (serves(sim.vehicles[id], need) ? 2 : plan.has(id) ? 1 : 0);
     const moves = sim.movable();
     // Try what the front passenger can use first, then whatever digs towards it.
     moves.sort((a, b) => rank(b) - rank(a));
@@ -374,6 +438,15 @@ export function validateLevel(level) {
     seen.set(k, what);
   };
   (level.obstacles || []).forEach((o, i) => mark(o.x, o.y, `obstacle ${i}`));
+  (level.features || []).forEach((f, i) => {
+    for (let y = f.y; y < f.y + f.h; y++) for (let x = f.x; x < f.x + f.w; x++) mark(x, y, `feature ${i}`);
+  });
+  (level.ducks || []).forEach((d, i) => {
+    d.path.forEach(([x, y], k) => {
+      mark(x, y, `duck path ${i}`);
+      if (k && Math.abs(x - d.path[k - 1][0]) + Math.abs(y - d.path[k - 1][1]) !== 1) errs.push(`duck path ${i} has a gap`);
+    });
+  });
   const seats = {};
   (level.garages || []).forEach((g, i) => {
     mark(g.x, g.y, `garage ${i}`);
@@ -387,7 +460,11 @@ export function validateLevel(level) {
   const keys = new Set(), locks = new Set();
   level.vehicles.forEach((v, i) => {
     for (const [cx, cy] of vehicleCells(v)) mark(cx, cy, `vehicle ${i}`);
-    seats[v.color] = (seats[v.color] || 0) + v.len * SEATS_PER_CELL;
+    if (v.color2) {
+      if (v.len < 2 || v.color2 === v.color) errs.push(`vehicle ${i}: bad second colour`);
+      seats[v.color] = (seats[v.color] || 0) + frontSeats(v.len);
+      seats[v.color2] = (seats[v.color2] || 0) + v.len * SEATS_PER_CELL - frontSeats(v.len);
+    } else seats[v.color] = (seats[v.color] || 0) + v.len * SEATS_PER_CELL;
     if (v.key !== undefined) keys.add(v.key);
     if (v.lock !== undefined) locks.add(v.lock);
   });
@@ -398,5 +475,6 @@ export function validateLevel(level) {
     if (seats[c] !== riders[c]) errs.push(`colour ${c}: ${seats[c] || 0} seats but ${riders[c] || 0} passengers`);
   }
   if (level.bayOpen && level.bayOpen.length !== level.bays) errs.push('bayOpen must list every bay');
+  if (level.bayColor && level.bayColor.length !== level.bays) errs.push('bayColor must list every bay');
   return errs;
 }
