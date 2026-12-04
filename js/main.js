@@ -4,6 +4,8 @@ import { LEVELS } from './levels.js';
 import { Game } from './game.js';
 import * as audio from './audio.js';
 import * as D from './draw.js';
+import { serves } from './sim.js';
+import { THEMES, paintPond, paintGarden, paintDuckPath, paintColourBay, mulberry32 } from './scene.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -24,6 +26,10 @@ if (save.set !== LEVEL_SET) { save.stars = []; save.set = LEVEL_SET; }
 // Finishing what used to be the last level must open the levels added since.
 for (let i = 0; i < LEVELS.length - 1; i++) if ((save.stars[i] || 0) > 0) save.unlocked = Math.max(save.unlocked, i + 2);
 save.unlocked = Math.min(save.unlocked, LEVELS.length);
+// Someone who had finished the game when it was shorter gets told there is more to play.
+const knownLevels = save.count || 32;
+const grown = knownLevels < LEVELS.length && (save.stars[knownLevels - 1] || 0) > 0 ? LEVELS.length - knownLevels : 0;
+save.count = LEVELS.length;
 if (params.has('unlock')) save.unlocked = LEVELS.length;
 function persist() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { /* storage unavailable */ }
@@ -43,6 +49,10 @@ const INTROS = {
   20: { key: 'lock', tag: 'New hazard', title: 'Lock & key', text: 'A padlocked vehicle cannot move until the vehicle carrying the matching key has driven out.', art: 'lock' },
   23: { key: 'repairs', tag: 'New hazard', title: 'Bay closed', text: 'Some bays start coned off. Each one opens when the number on it has counted down, one passenger boarded at a time.', art: 'repairs' },
   26: { key: 'garage', tag: 'New twist', title: 'Multi-storey', text: 'The garage rolls its vehicles out one at a time, in the order shown on its roof. The big dot is next.', art: 'garage' },
+  32: { key: 'pond', tag: 'New scenery', title: 'Ponds & gardens', text: 'The town has been busy planting. Nothing drives through a pond or a garden, so some vehicles have a longer wait for a clear road.', art: 'pond' },
+  35: { key: 'duo', tag: 'New vehicle', title: 'Two-tone', text: 'Two colours, two sets of seats. The front seats take the front colour and the back seats take the back colour. It only leaves when both are full.', art: 'duo' },
+  38: { key: 'paint', tag: 'New twist', title: 'Painted bays', text: 'A painted bay only takes vehicles of its own colour, and they always park there when it is free. Everyone else needs a plain bay.', art: 'paint' },
+  41: { key: 'ducks', tag: 'New hazard', title: 'Ducks crossing', text: 'Nobody drives through a family of ducks. They waddle one space along their path each time a vehicle leaves, so sometimes it pays to wait.', art: 'ducks' },
 };
 const FAIL_TIPS = [
   'Read the queue from the front: the next few colours tell you which vehicles to free.',
@@ -53,6 +63,19 @@ const FAIL_TIPS = [
   'Small vehicles fill fast and free their bay quickly. Big ones sit there for a while.',
   'A vehicle nobody is waiting for still costs a bay. Count your free bays before you dig.',
 ];
+/** A tip for the "Jammed!" card. Levels with the later twists get tips about those first. */
+function failTip() {
+  const lv = LEVELS[current];
+  const duo = lv.vehicles.some((v) => v.color2);
+  const extra = [];
+  if (lv.bayColor) extra.push('A painted bay is a spare space for its own colour. Use it, and keep the plain bays for everyone else.');
+  if (duo) extra.push('A two-tone vehicle holds its bay until both colours have boarded. Check the queue has both coming up.');
+  if (lv.bayColor && duo) extra.push('A two-tone vehicle can use a painted bay that matches either of its colours.');
+  if (lv.ducks) extra.push('The ducks move one space per departure. A road they block now may be clear in a move or two.');
+  const tips = extra.concat(FAIL_TIPS);
+  return tips[(fails + current) % tips.length];
+}
+const COLOUR_WORD = { r: 'red', b: 'blue', y: 'yellow', g: 'green', p: 'purple', o: 'orange', c: 'cyan' };
 
 // ---------------------------------------------------------------------------------------------
 // Game + sizing
@@ -189,6 +212,9 @@ function showLevels() {
     grid.appendChild(b);
   });
   $('star-total').textContent = `${total}/${LEVELS.length * 3}`;
+  // On a phone the grid is taller than the screen: open it at the level to play next.
+  const here = grid.querySelector('.tile.next') || grid.children[Math.min(save.unlocked, LEVELS.length) - 1];
+  if (here) here.scrollIntoView({ block: 'center' });
 }
 
 function startLevel(i, fresh) {
@@ -223,6 +249,10 @@ function levelTips() {
     save.seen.bays = true;
     persist();
     toast('Only <b>3 bays</b> here. If they are all taken and the next passenger can\'t board, you\'re jammed!', 7000);
+  } else if (!save.seen.duoPaint && LEVELS[current].bayColor && LEVELS[current].vehicles.some((v) => v.color2)) {
+    save.seen.duoPaint = true;
+    persist();
+    toast('A <b>two-tone</b> vehicle can use a painted bay that matches <b>either</b> of its colours.', 7000);
   }
 }
 
@@ -232,7 +262,7 @@ function tutorialPoint() {
   if (!sim || sim.status !== 'playing') return;
   const need = sim.queue[sim.qi];
   const movable = sim.movable();
-  const id = movable.find((m) => sim.vehicles[m].color === need) ?? movable[0];
+  const id = movable.find((m) => serves(sim.vehicles[m], need)) ?? movable[0];
   if (id !== undefined) game.showPointer(id);
 }
 
@@ -242,6 +272,12 @@ function onEvent(type, data) {
     if (data.kind === 'clamp') toast(`<b>Clamped!</b> ${data.left} more ${data.left === 1 ? 'vehicle has' : 'vehicles have'} to leave before it is released.`, 3600);
     else toast('<b>Padlocked!</b> Send out the vehicle carrying the matching key first.', 3600);
   }
+  if (type === 'nobay') {
+    const names = data.colours.map((c) => COLOUR_WORD[c]);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    toast(names.length ? `<b>No bay for that one!</b> The free ${names.length > 1 ? 'bays are' : 'bay is'} painted for <b>${list}</b> only.` : '<b>No bay free!</b>', 3800);
+  }
+  if (type === 'ducks') toast('<b>Ducks crossing!</b> They waddle on one space each time a vehicle leaves.', 3600);
   if (type === 'bayopen' && !save.seen.bayopen) {
     save.seen.bayopen = true;
     persist();
@@ -337,8 +373,8 @@ function onEnd(result, stats, attract) {
     openModal(`
       <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
       <h2 class="bad">Jammed!</h2>
-      <p class="sub">Every bay is taken and the next passenger has no ride.</p>
-      <p class="tip">${FAIL_TIPS[(fails + current) % FAIL_TIPS.length]}</p>
+      <p class="sub">${game.sim.freeBayCount() > 0 ? 'The only free bay is painted for a colour that cannot reach it, and the next passenger has no ride.' : 'Every bay is taken and the next passenger has no ride.'}</p>
+      <p class="tip">${failTip()}</p>
       <div class="actions">
         <button class="btn" id="m-undo">Undo last move</button>
         <div class="row"><button class="btn plain" id="m-retry">Start again</button><button class="btn plain" id="m-levels">Levels</button></div>
@@ -435,6 +471,33 @@ function drawIntroArt(kind) {
   } else if (kind === 'garage') {
     D.drawGarage(ctx, 120, 170, u * 1.6, 0, [D.PALETTE.g, D.PALETTE.o, D.PALETTE.b, D.PALETTE.r]);
     D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.y, x: 315, y: 160, ang: 0, u: u * 1.05, seats: [], arrow: 1 });
+  } else if (kind === 'pond') {
+    const summer = THEMES[1];
+    paintPond(ctx, 34, 52, 190, 160, 80, summer, mulberry32(5));
+    paintGarden(ctx, 240, 52, 166, 160, 80, summer, mulberry32(9));
+    D.drawTree(ctx, 306, 168, 34, 0, summer.trees[0]);
+    D.drawBush(ctx, 366, 178, 22, summer.bushes[1]);
+  } else if (kind === 'duo') {
+    D.drawVehicle(ctx, { len: 3, pal: D.PALETTE.r, pal2: D.PALETTE.b, x: 220, y: 156, ang: 0, u: u * 1.2, seats: [look(1), look(2), look(3), undefined, look(4)], arrow: 1 });
+  } else if (kind === 'paint') {
+    paintColourBay(ctx, 62, 30, 96, 204, 92, D.PALETTE.r, '');
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 110, y: 150, ang: -Math.PI / 2, u, seats: [look(1), look(2)], arrow: 1 });
+    ctx.fillStyle = 'rgba(22,26,44,0.3)';
+    D.rr(ctx, 282, 30, 96, 204, 15); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.g, x: 330, y: 150, ang: -Math.PI / 2, u, seats: [look(3)], arrow: 1 });
+  } else if (kind === 'ducks') {
+    const k = 136;
+    paintDuckPath(ctx, 16, 62, [[0, 0], [1, 0], [2, 0]], k, THEMES[1]);
+    ctx.strokeStyle = 'rgba(255,214,60,0.45)';
+    ctx.lineWidth = 18;
+    D.rr(ctx, 16 + k + 8, 70, k - 16, k - 16, 30); ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    D.drawDucks(ctx, 16 + 1.5 * k, 136, k, 0, 0.1, 0);
   } else {
     D.drawVehicle(ctx, { len: 2, pal: D.PALETTE.r, x: 135, y: 150, ang: 0, u, seats: [], cover: true });
     D.drawVehicle(ctx, { len: 1, pal: D.PALETTE.b, x: 335, y: 150, ang: Math.PI, u: u * 1.1, seats: [], cover: true });
@@ -539,5 +602,7 @@ if (jump >= 1 && jump <= LEVELS.length) startLevel(jump - 1, true);
 else {
   showTitle();
   if (migrated) setTimeout(() => toast('<b>Bigger car parks have arrived!</b> Your unlocked levels are kept; stars start afresh.', 7000), 700);
+  else if (grown) setTimeout(() => toast(`<b>${grown} new levels!</b> Ponds, ducks, two-tone vehicles and painted bays. Your stars are all still here.`, 8000), 700);
+  persist();
 }
 game.start();

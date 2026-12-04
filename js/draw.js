@@ -55,6 +55,25 @@ export function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+/** Like rr, but only the rear (left-hand) corners are rounded: the back part of a vehicle. */
+function rrRear(ctx, x, y, w, h, r) {
+  r = Math.min(r, w, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function flashed(pal, f) {
+  return {
+    base: mix(pal.base, '#ffffff', f), light: mix(pal.light, '#ffffff', f), lighter: mix(pal.lighter, '#ffffff', f),
+    side: mix(pal.side, '#ffffff', f * 0.8), skirt: mix(pal.skirt, '#ffffff', f * 0.5), deep: mix(pal.deep, '#ffffff', f * 0.7),
+  };
+}
+
 // Geometry per vehicle length, in cell units. x runs along the vehicle (front is +x).
 // glass/roof are [rearX, frontX, halfWidth, cornerRadius].
 const GEO = {
@@ -93,6 +112,17 @@ export function vehicleHeight(len) { const g = GEO[len]; return (g.body + g.cab 
 /** Position (in cell units, vehicle-local) of seat number i. */
 export function seatLocal(len, i) { return GEO[len].pips[i]; }
 
+/**
+ * Two-tone vehicles: how many seats the front colour gets, and where along the vehicle the
+ * colour changes (midway between the last front pair of seats and the first back pair).
+ */
+export function frontSeatCount(len) { return 2 * Math.ceil(len / 2); }
+export function splitX(len) {
+  const pips = GEO[len].pips, n = frontSeatCount(len);
+  return (pips[n - 1][0] + pips[n][0]) / 2;
+}
+const BAND = 0.035; // half the width of the cream band between the two colours
+
 function chevron(ctx, x, s, lw, colour, alpha) {
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = colour;
@@ -109,19 +139,21 @@ function chevron(ctx, x, s, lw, colour, alpha) {
 
 /**
  * Draw a vehicle. v: { len, pal, x, y, ang, u, sx, sy, elev, seats:[{look,pop}], arrow, cover, flash }
+ * A two-tone vehicle also has pal2: the colour of its back part and back seats.
  */
 export function drawVehicle(ctx, v) {
   const g = GEO[v.len];
   const u = v.u;
   const step = u * STACK_STEP;
   let pal = v.cover ? COVER : v.pal;
+  let pal2 = v.cover || v.len < 2 ? null : v.pal2 || null;
   if (v.flash > 0.01) {
     const f = Math.min(1, v.flash);
-    pal = {
-      base: mix(pal.base, '#ffffff', f), light: mix(pal.light, '#ffffff', f), lighter: mix(pal.lighter, '#ffffff', f),
-      side: mix(pal.side, '#ffffff', f * 0.8), skirt: mix(pal.skirt, '#ffffff', f * 0.5), deep: mix(pal.deep, '#ffffff', f * 0.7),
-    };
+    pal = flashed(pal, f);
+    if (pal2) pal2 = flashed(pal2, f);
   }
+  const split = pal2 ? splitX(v.len) : 0;
+  const front = pal2 ? frontSeatCount(v.len) : 0;
   const sx = (v.sx || 1) * u, sy = (v.sy || 1) * u;
   const hl = g.L / 2, hw = g.W / 2;
   const top = g.body + g.cab + 1;
@@ -158,6 +190,16 @@ export function drawVehicle(ctx, v) {
       ctx.fillStyle = isTop ? pal.base : k === 1 ? pal.skirt : (g.stripe === k ? '#f4f1e6' : pal.side);
       rr(ctx, -hl, -hw, g.L, g.W, g.r);
       ctx.fill();
+      if (pal2 && g.stripe !== k) {
+        // The back part in the second colour, with a cream band where the two meet.
+        ctx.fillStyle = isTop ? pal2.base : k === 1 ? pal2.skirt : pal2.side;
+        rrRear(ctx, -hl, -hw, split + hl, g.W, g.r);
+        ctx.fill();
+        if (k >= 2) {
+          ctx.fillStyle = isTop ? '#fffdf4' : '#e6e1d2';
+          ctx.fillRect(split - BAND, -hw, BAND * 2, g.W);
+        }
+      }
       if (k >= 2) {
         // Lights are painted on every body layer so they show on the visible flank too.
         ctx.fillStyle = isTop ? '#fff6c9' : '#ffe58a';
@@ -173,10 +215,19 @@ export function drawVehicle(ctx, v) {
       }
       if (isTop) {
         // Soft sheen along the bonnet edge.
-        ctx.fillStyle = pal.light;
         ctx.globalAlpha = 0.55;
-        rr(ctx, -hl + 0.1, -hw + 0.05, g.L - 0.2, 0.07, 0.035);
-        ctx.fill();
+        if (pal2) {
+          ctx.fillStyle = pal2.light;
+          rr(ctx, -hl + 0.1, -hw + 0.05, split - BAND - 0.04 + hl - 0.1, 0.07, 0.035);
+          ctx.fill();
+          ctx.fillStyle = pal.light;
+          rr(ctx, split + BAND + 0.04, -hw + 0.05, hl - 0.1 - split - BAND - 0.04, 0.07, 0.035);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = pal.light;
+          rr(ctx, -hl + 0.1, -hw + 0.05, g.L - 0.2, 0.07, 0.035);
+          ctx.fill();
+        }
         ctx.globalAlpha = 1;
         if (v.len < 3 && !v.cover) chevron(ctx, g.arrow[0], g.arrow[1], v.len === 1 ? 0.045 : 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
       }
@@ -198,10 +249,25 @@ export function drawVehicle(ctx, v) {
       ctx.fillStyle = pal.light;
       rr(ctx, x0, -rhw, x1 - x0, rhw * 2, rad);
       ctx.fill();
-      ctx.fillStyle = pal.lighter;
-      ctx.globalAlpha = 0.5;
-      rr(ctx, x0 + 0.05, -rhw + 0.035, x1 - x0 - 0.1, 0.05, 0.025);
-      ctx.fill();
+      if (pal2) {
+        ctx.fillStyle = pal2.light;
+        rrRear(ctx, x0, -rhw, split - x0, rhw * 2, rad);
+        ctx.fill();
+        ctx.fillStyle = '#fffdf4';
+        ctx.fillRect(split - BAND, -rhw, BAND * 2, rhw * 2);
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = pal2.lighter;
+        rr(ctx, x0 + 0.05, -rhw + 0.035, split - BAND - 0.03 - x0 - 0.05, 0.05, 0.025);
+        ctx.fill();
+        ctx.fillStyle = pal.lighter;
+        rr(ctx, split + BAND + 0.03, -rhw + 0.035, x1 - 0.05 - split - BAND - 0.03, 0.05, 0.025);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = pal.lighter;
+        ctx.globalAlpha = 0.5;
+        rr(ctx, x0 + 0.05, -rhw + 0.035, x1 - x0 - 0.1, 0.05, 0.025);
+        ctx.fill();
+      }
       ctx.globalAlpha = 1;
       if (v.cover) {
         // Dust sheet: a couple of creases and a big question mark, kept upright.
@@ -224,7 +290,7 @@ export function drawVehicle(ctx, v) {
         for (let i = 0; i < g.pips.length; i++) {
           const [px, py] = g.pips[i];
           const seat = seats[i];
-          ctx.fillStyle = pal.deep;
+          ctx.fillStyle = pal2 && i >= front ? pal2.deep : pal.deep;
           ctx.beginPath(); ctx.arc(px, py, g.pipR, 0, 6.2832); ctx.fill();
           if (seat) {
             const pop = seat.pop ?? 1;
@@ -248,10 +314,10 @@ export function drawVehicle(ctx, v) {
           }
         }
         if (g.pod) {
-          ctx.fillStyle = pal.lighter;
+          ctx.fillStyle = (pal2 || pal).lighter;
           rr(ctx, g.pod[0], -rhw + 0.07, g.pod[1] - g.pod[0], rhw * 2 - 0.14, 0.07);
           ctx.fill();
-          ctx.strokeStyle = pal.side;
+          ctx.strokeStyle = (pal2 || pal).side;
           ctx.lineWidth = 0.022;
           ctx.beginPath();
           ctx.moveTo((g.pod[0] + g.pod[1]) / 2, -rhw + 0.11); ctx.lineTo((g.pod[0] + g.pod[1]) / 2, rhw - 0.11);
@@ -648,6 +714,109 @@ export function drawGarage(ctx, x, y, u, ang, stock) {
     ctx.textBaseline = 'middle';
     ctx.fillText('P', x - s * 0.12, top + s * 0.05);
   }
+}
+
+/** One duck seen from above and a little behind: body, head, beak. `a` is the way it faces. */
+function duck(ctx, x, y, s, a, body, shade, lift) {
+  const cs = Math.cos(a), sn = Math.sin(a);
+  ctx.fillStyle = 'rgba(10,14,30,0.26)';
+  ctx.beginPath(); ctx.ellipse(x + s * 0.06, y + s * 0.1, s * 0.56, s * 0.4, a, 0, 6.2832); ctx.fill();
+  const yy = y - lift;
+  // tail
+  ctx.fillStyle = shade;
+  ctx.beginPath(); ctx.ellipse(x - cs * s * 0.5, yy - sn * s * 0.5 - s * 0.1, s * 0.22, s * 0.16, a, 0, 6.2832); ctx.fill();
+  // body, in two layers for a little height
+  ctx.beginPath(); ctx.ellipse(x, yy - s * 0.06, s * 0.54, s * 0.38, a, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(x, yy - s * 0.2, s * 0.5, s * 0.34, a, 0, 6.2832); ctx.fill();
+  // beak, then the head over its root
+  const hx = x + cs * s * 0.4, hy = yy + sn * s * 0.4 - s * 0.42;
+  ctx.fillStyle = '#f08a1c';
+  ctx.beginPath(); ctx.ellipse(hx + cs * s * 0.3, hy + sn * s * 0.3 + s * 0.04, s * 0.17, s * 0.11, a, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.arc(hx, hy, s * 0.27, 0, 6.2832); ctx.fill();
+  // eyes either side of the head
+  ctx.fillStyle = '#23202b';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(hx + cs * s * 0.1 - sn * side * s * 0.17, hy + sn * s * 0.1 + cs * side * s * 0.17, s * 0.055, 0, 6.2832);
+    ctx.fill();
+  }
+}
+
+/**
+ * A duck family: mother and ducklings in a tight huddle that fits one space. `ang` is the way
+ * they are heading, `walk` (0-1) how hard they are waddling, `hop` a little jump when disturbed.
+ */
+export function drawDucks(ctx, x, y, u, ang, time, walk, hop = 0) {
+  const cs = Math.cos(ang), sn = Math.sin(ang);
+  const wag = Math.sin(time * 15) * 0.16 * walk;
+  const place = (along, across) => [x + (cs * along - sn * across) * u, y + (sn * along + cs * across) * u * 0.9];
+  // Far-side birds first, so nearer ones overlap them.
+  const birds = [
+    { p: place(-0.37, 0.15), s: 0.2, a: ang - wag * 1.5, body: '#ffd84a', shade: '#dfa81c', ph: 2.1 },
+    { p: place(-0.29, -0.15), s: 0.2, a: ang + wag * 1.5, body: '#ffd84a', shade: '#dfa81c', ph: 1.0 },
+    { p: place(0.09, 0), s: 0.4, a: ang + wag, body: '#ffffff', shade: '#c3ccdb', ph: 0 },
+  ].sort((a, b) => a.p[1] - b.p[1]);
+  for (const b of birds) {
+    const lift = (Math.abs(Math.sin(time * 15 + b.ph)) * 0.035 * walk + Math.sin(Math.min(1, hop) * Math.PI) * 0.16) * u;
+    duck(ctx, b.p[0], b.p[1], b.s * u, b.a, b.body, b.shade, lift);
+  }
+}
+
+export function drawSnowman(ctx, x, y, u) {
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  ctx.beginPath(); ctx.ellipse(x + u * 0.06, y + u * 0.05, u * 0.34, u * 0.16, 0, 0, 6.2832); ctx.fill();
+  const ball = (cy, r) => {
+    ctx.fillStyle = '#c9d8e6';
+    ctx.beginPath(); ctx.arc(x, y - cy * u + u * 0.03, r * u, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x - u * 0.015, y - cy * u, r * u * 0.94, 0, 6.2832); ctx.fill();
+  };
+  ball(0.2, 0.28);
+  ball(0.56, 0.2);
+  // scarf, buttons, face, hat
+  ctx.fillStyle = '#e23b4a';
+  rr(ctx, x - u * 0.19, y - u * 0.46, u * 0.38, u * 0.09, u * 0.04); ctx.fill();
+  rr(ctx, x + u * 0.07, y - u * 0.44, u * 0.09, u * 0.2, u * 0.03); ctx.fill();
+  ctx.fillStyle = '#2a2d38';
+  for (const by of [0.14, 0.27]) { ctx.beginPath(); ctx.arc(x, y - by * u, u * 0.028, 0, 6.2832); ctx.fill(); }
+  for (const ex of [-0.07, 0.07]) { ctx.beginPath(); ctx.arc(x + ex * u, y - u * 0.61, u * 0.026, 0, 6.2832); ctx.fill(); }
+  ctx.fillStyle = '#f08a1c';
+  ctx.beginPath(); ctx.moveTo(x, y - u * 0.58); ctx.lineTo(x + u * 0.16, y - u * 0.54); ctx.lineTo(x, y - u * 0.51); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#2a2d38';
+  rr(ctx, x - u * 0.2, y - u * 0.77, u * 0.4, u * 0.06, u * 0.03); ctx.fill();
+  rr(ctx, x - u * 0.12, y - u * 0.97, u * 0.24, u * 0.22, u * 0.04); ctx.fill();
+  ctx.fillStyle = '#e23b4a';
+  ctx.fillRect(x - u * 0.12, y - u * 0.83, u * 0.24, u * 0.05);
+}
+
+export function drawXmasTree(ctx, x, y, u, time) {
+  ctx.fillStyle = 'rgba(10,14,30,0.2)';
+  ctx.beginPath(); ctx.ellipse(x + u * 0.08, y + u * 0.05, u * 0.42, u * 0.18, 0, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = '#7a5233';
+  rr(ctx, x - u * 0.07, y - u * 0.16, u * 0.14, u * 0.2, u * 0.04); ctx.fill();
+  const tiers = [[0.1, 0.4, '#1d6a44'], [0.36, 0.33, '#22794e'], [0.6, 0.26, '#288858'], [0.82, 0.18, '#2f9a64']];
+  for (const [base, half, colour] of tiers) {
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(x - half * u, y - base * u); ctx.lineTo(x + half * u, y - base * u); ctx.lineTo(x, y - (base + 0.42) * u);
+    ctx.closePath();
+    ctx.fill();
+    // a dusting of snow along each tier
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    rr(ctx, x - half * u * 0.8, y - base * u - u * 0.035, half * u * 1.6, u * 0.05, u * 0.025); ctx.fill();
+  }
+  const lights = [[-0.2, 0.2, '#ffd21f'], [0.16, 0.26, '#ff5a6a'], [-0.06, 0.46, '#58c7ff'], [0.14, 0.52, '#ffd21f'], [-0.12, 0.7, '#ff5a6a'], [0.05, 0.88, '#58c7ff']];
+  lights.forEach(([lx, ly, colour], i) => {
+    const glow = 0.6 + 0.4 * Math.sin(time * 3 + i * 1.7);
+    ctx.globalAlpha = 0.55 + 0.45 * glow;
+    ctx.fillStyle = colour;
+    ctx.beginPath(); ctx.arc(x + lx * u, y - ly * u, u * 0.045, 0, 6.2832); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ffe14a';
+  drawSpark(ctx, x, y - u * 1.26, u * 0.12, 0.39);
 }
 
 // Padlock-and-key pairs are told apart by the colour of their tag.

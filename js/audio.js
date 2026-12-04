@@ -266,6 +266,12 @@ export function play(name, a = 0) {
       tone(b, 160, 0.1, { type: 'square', vol: 0.06, curve: 'flat' });
       tone(b, 130, 0.14, { type: 'square', vol: 0.06, curve: 'flat', when: 0.12 });
       break;
+    case 'quack':
+      for (const when of [0, 0.16]) {
+        tone(b, 780, 0.1, { type: 'sawtooth', vol: 0.055, to: 520, when, curve: 'flat' });
+        noise(b, 0.09, { vol: 0.07, type: 'bandpass', from: 1700, to: 1000, q: 3, when });
+      }
+      break;
     case 'click':
       tone(b, 740, 0.05, { type: 'triangle', vol: 0.1, to: 980 });
       break;

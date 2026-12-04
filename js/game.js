@@ -4,7 +4,7 @@
 // tap); everything on screen then catches up: vehicles drive round to their bay, passengers hop
 // aboard one by one, full vehicles pull away.
 
-import { Sim, solve, vehicleCells } from './sim.js';
+import { Sim, solve, vehicleCells, serves, duckStep } from './sim.js';
 import * as D from './draw.js';
 import { computeLayout, paintScenery, makeProps, makePuddles, queuePos, cellCenter, themeFor, M } from './scene.js';
 
@@ -129,6 +129,7 @@ export class Game {
     // Garage stock that has not rolled out yet is 'parked': it exists but is not on the board.
     this.cars = this.sim.vehicles.map((v) => ({
       id: v.id, len: v.len, dir: v.dir, color: v.color, pal: D.PALETTE[v.color], cap: v.cap,
+      pal2: v.color2 ? D.PALETTE[v.color2] : null,
       cells: v.inLot ? vehicleCells(v) : [], state: v.inLot ? 'lot' : 'parked', x: 0, y: 0, ang: DIR_ANG[v.dir],
       path: null, s: 0, speed: 0, holdS: 0, bay: -1, seq: -1, wait: 0, ghost: 0, age: 0,
       seats: [], landed: 0, cover: !!(level.vehicles[v.id] && level.vehicles[v.id].mystery), flash: 0, squash: 0, elev: 0, vz: 0,
@@ -144,6 +145,13 @@ export class Game {
     }
     this.obstacles = (level.obstacles || []).map((o, i) => ({ ...o, kind: (o.x * 7 + o.y * 13 + this.levelIndex) % 3, wobble: 0, i }));
     this.garages = (level.garages || []).map((g, i) => ({ x: g.x, y: g.y, dir: g.dir, kind: 'garage', ids: this.sim.garages[i].ids, wobble: 0, i: i + this.obstacles.length }));
+    // Duck families: `vis` is how many of the rules' steps they have walked on screen so far.
+    this.ducks = (level.ducks || []).map((d, i) => ({
+      path: d.path, kind: 'duck', vis: 0, wait: 0, walk: 0, hop: 0, wobble: 0,
+      ang: Math.atan2(d.path[1][1] - d.path[0][1], d.path[1][0] - d.path[0][0]), i: i + 2,
+    }));
+    this.garnish = [];
+    this.noBay = 0;
     this.spawnQueue = [];
     this.keyFlights = [];
     // Closed bays open on screen when the passengers have visibly boarded, not the instant the
@@ -185,6 +193,8 @@ export class Game {
     }
     for (const o of this.obstacles) { const p = cellCenter(L, o.x, o.y); o.px = p.x; o.py = p.y; }
     for (const g of this.garages) { const p = cellCenter(L, g.x, g.y); g.px = p.x; g.py = p.y; }
+    for (const d of this.ducks) this._placeDucks(d);
+    this._makeGarnish();
     this.hiddenSprite = null;
     for (const p of this.people) {
       p.sprite = null;
@@ -261,7 +271,85 @@ export class Game {
   isIdle() {
     if (this.fifo.length || this.flights.length || this.spawnQueue.length || this.keyFlights.length) return false;
     for (const c of this.cars) if (c.state === 'exiting' || c.state === 'leaving' || c.state === 'departing') return false;
+    for (const d of this.ducks) if (d.vis !== this.sim.moves) return false;
     return true;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Ducks and garden furniture
+  // -------------------------------------------------------------------------------------------
+  /** Put a duck family where its step count says it is. */
+  _placeDucks(d) {
+    const n = d.path.length, k = Math.floor(d.vis), t = d.vis - k;
+    const a = d.path[duckStep(n, k)], b = d.path[duckStep(n, k + 1)];
+    const e = easeInOut(t);
+    const p = cellCenter(this.L, a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e);
+    d.px = p.x; d.py = p.y;
+  }
+
+  /** Would stepping onto this space put the ducks under a vehicle that is still driving out? */
+  _duckInTraffic(cell) {
+    const L = this.L, u = L.u;
+    const p = cellCenter(L, cell[0], cell[1]);
+    for (const c of this.cars) {
+      if (c.state !== 'exiting') continue;
+      if (c.x < L.lotX - c.hl || c.x > L.lotX1 + c.hl || c.y < L.lotY - c.hl || c.y > L.lotY1 + c.hl) continue;
+      const cs = Math.cos(c.ang), sn = Math.sin(c.ang);
+      const dx = p.x - c.x, dy = p.y - c.y;
+      const ahead = dx * cs + dy * sn, across = -dx * sn + dy * cs;
+      if (Math.abs(across) < c.hw + 0.45 * u && ahead > -(c.hl + 0.45 * u)) return true;
+    }
+    return false;
+  }
+
+  _updateDucks(dt) {
+    const target = this.sim.moves;
+    for (const d of this.ducks) {
+      d.hop = Math.max(0, d.hop - dt * 2.4);
+      if (d.vis > target) d.vis = target; // only after an undo, which also snaps them itself
+      if (d.vis === target) { d.walk = Math.max(0, d.walk - dt * 5); d.wait = 0; continue; }
+      const n = d.path.length, k = Math.floor(d.vis);
+      const from = d.path[duckStep(n, k)], to = d.path[duckStep(n, k + 1)];
+      // About to set off: let any vehicle crossing the next space go by first (but not for ever).
+      if (d.vis === k && !this.quiet && d.wait < 1.2 && this._duckInTraffic(to)) {
+        d.wait += dt;
+        d.walk = Math.max(0, d.walk - dt * 5);
+        continue;
+      }
+      d.wait = 0;
+      d.walk = 1;
+      // One space takes about a third of a second; a family with catching up to do hurries.
+      d.vis = Math.min(k + 1, target, d.vis + dt * (2.8 + 1.4 * (target - d.vis)));
+      const want = Math.atan2(to[1] - from[1], to[0] - from[0]);
+      let turn = want - d.ang;
+      while (turn > Math.PI) turn -= 2 * Math.PI;
+      while (turn < -Math.PI) turn += 2 * Math.PI;
+      d.ang += turn * Math.min(1, dt * 14);
+      this._placeDucks(d);
+    }
+  }
+
+  /** Things standing in the gardens: a tree and a bush, or something seasonal in winter. */
+  _makeGarnish() {
+    const L = this.L, u = L.u;
+    this.garnish = [];
+    const winter = this.theme.name === 'winter';
+    let n = 0;
+    for (const f of this.level.features || []) {
+      if (f.kind !== 'garden') continue;
+      const x0 = L.lotX + f.x * u, y0 = L.lotY + f.y * u, w = f.w * u, h = f.h * u;
+      const big = f.w * f.h > 4;
+      const add = (kind, fx, fy, size) => this.garnish.push({ kind, px: x0 + fx * w, py: y0 + fy * h, size: size * u, tone: n % 3, wobble: 0, i: this.garnish.length + 1 });
+      if (winter) {
+        const tree = n % 2 === 0;
+        if (big) { add('xmas', f.w > f.h ? 0.3 : 0.5, f.w > f.h ? 0.76 : 0.52, 1); add('snowman', f.w > f.h ? 0.72 : 0.5, f.w > f.h ? 0.74 : 0.9, 1); }
+        else add(tree ? 'xmas' : 'snowman', 0.5, tree ? 0.78 : 0.74, 1);
+      } else {
+        if (big) { add('gtree', f.w > f.h ? 0.3 : 0.5, f.w > f.h ? 0.66 : 0.5, 0.46); add('gbush', f.w > f.h ? 0.74 : 0.5, f.w > f.h ? 0.66 : 0.84, 0.32); }
+        else { add('gtree', 0.42, 0.68, 0.42); add('gbush', 0.78, 0.76, 0.26); }
+      }
+      n++;
+    }
   }
 
   sfx(name, a, b) { if (!this.quiet && !this.attract && this.hooks.sfx) this.hooks.sfx(name, a, b); }
@@ -298,7 +386,18 @@ export class Game {
   tapAt(px, py, slop = 0) {
     const c = this.pick(px, py, slop);
     if (c) this.tapCar(c.id);
+    else {
+      const u = this.L.u;
+      const d = this.ducks.find((f) => Math.hypot(px - f.px, py - (f.py - 0.1 * u)) < 0.6 * u);
+      if (d && !this.ended) this._quack(d);
+    }
     return c ? c.id : -1;
+  }
+
+  _quack(d) {
+    d.hop = 1;
+    this.sfx('quack');
+    this.emit('ducks', {});
   }
 
   tapCar(id) {
@@ -326,6 +425,13 @@ export class Game {
     const blk = this.sim.blocker(v);
     if (blk) {
       const [dx, dy] = DIR_VEC[c.dir];
+      if (blk.duck) {
+        // Nobody drives at the ducks: the driver thinks better of it and the family protests.
+        c.wobble = 1;
+        const d = this.ducks.find((f) => { const at = f.path[duckStep(f.path.length, this.sim.moves)]; return at[0] === blk.x && at[1] === blk.y; });
+        if (d) this._quack(d);
+        return false;
+      }
       c.bump = { t: 0, dx, dy, amp: Math.min(blk.dist + 0.14, 0.5) * u };
       if (blk.obstacle) {
         const o = this.obstacles.find((ob) => ob.x === blk.x && ob.y === blk.y);
@@ -340,16 +446,32 @@ export class Game {
       this.emit('blocked', { id, by: blk });
       return false;
     }
-    // Pick a bay: prefer one nobody is using or heading for, then the nearest.
-    let bay = -1, bestScore = Infinity;
-    for (let b = 0; b < this.sim.bays.length; b++) {
-      if (this.sim.bays[b] !== -1 || !this.sim.bayIsOpen(b)) continue;
-      const score = this.bayQueue[b].length * 100 + Math.abs(L.bays[b].x - c.x) / u;
-      if (score < bestScore) { bestScore = score; bay = b; }
+    // The road is clear, but every free bay is painted for some other colour.
+    let bay = this.sim.bayFor(v);
+    if (bay < 0) {
+      c.wobble = 1;
+      this.noBay = 1;
+      this.stats.bumps++;
+      this.sfx('nope');
+      const colours = (this.sim.bayColor || []).filter((col, b) => col && this.sim.bays[b] === -1 && this.sim.bayIsOpen(b));
+      this.emit('nobay', { id, colours });
+      return false;
+    }
+    // A bay painted in the vehicle's colour always wins. Otherwise pick a plain one: prefer one
+    // nobody is using or heading for, then the nearest.
+    const painted = this.sim.bayColor || [];
+    if (!painted[bay]) {
+      let bestScore = Infinity;
+      for (let b = 0; b < this.sim.bays.length; b++) {
+        if (this.sim.bays[b] !== -1 || !this.sim.bayIsOpen(b) || painted[b]) continue;
+        const score = this.bayQueue[b].length * 100 + Math.abs(L.bays[b].x - c.x) / u;
+        if (score < bestScore) { bestScore = score; bay = b; }
+      }
     }
     const movesBefore = this.sim.moves;
     const events = this.sim.move(id, bay);
     if (!events) return false;
+    bay = events[0].bay;
     this.stats.moves++;
     this.history.push({ id, bay });
     this._historyChanged();
@@ -439,6 +561,8 @@ export class Game {
       const q = queuePos(L, p.d);
       p.x = q.x; p.y = q.y;
     }
+    for (const d of this.ducks) { d.vis = sim.moves; d.wait = 0; d.walk = 0; d.hop = 0; this._placeDucks(d); }
+    this.noBay = 0;
     this.queueHead = sim.qi;
     this.landedTotal = sim.qi;
     this.fifo.length = 0;
@@ -506,7 +630,7 @@ export class Game {
       if (!plan) return -1;
       const need = this.sim.queue[this.sim.qi];
       const movable = this.sim.movable();
-      const pick = movable.find((m) => this.sim.vehicles[m].color === need) ?? movable.find((m) => plan.has(m));
+      const pick = movable.find((m) => serves(this.sim.vehicles[m], need)) ?? movable.find((m) => plan.has(m));
       if (pick === undefined) return -2;
       id = pick;
     }
@@ -602,6 +726,12 @@ export class Game {
       if (this._ahead(o, o, c, t.x, t.y, t.ang) && c.seq < o.seq && o.state !== 'leaving') continue;
       return true;
     }
+    // Nobody drives through the ducks, even ones that are a step behind the rules.
+    if (this.ducks.length) {
+      const box = this._duckBox || (this._duckBox = {});
+      box.hl = box.hw = 0.34 * this.L.u;
+      for (const d of this.ducks) if (this._ahead(c, t, box, d.px, d.py, 0)) return true;
+    }
     return false;
   }
 
@@ -618,6 +748,7 @@ export class Game {
     if (!this.ended && !this.attract) this.stats.time += dt;
     this.shake = Math.max(0, this.shake - dt * 3.2);
     this.bayFlash = Math.max(0, this.bayFlash - dt * 1.6);
+    this.noBay = Math.max(0, this.noBay - dt * 1.1);
 
     if (this.auto && !this.ended) {
       this.auto.t -= dt;
@@ -646,6 +777,7 @@ export class Game {
     }
 
     for (const c of this.cars) this._updateCar(c, dt);
+    if (this.ducks.length) this._updateDucks(dt);
     for (const o of this.obstacles) o.wobble = Math.max(0, o.wobble - dt * 2.4);
     for (const g of this.garages) g.wobble = Math.max(0, g.wobble - dt * 3);
 
@@ -1157,6 +1289,7 @@ export class Game {
   // -------------------------------------------------------------------------------------------
   _carSprite(c, bright) {
     const key = (c.cover ? 'c' : 'o') + c.landed + (bright ? 'b' : 'd') + c.state;
+    // (A two-tone vehicle never changes its colours, so they need not be part of the key.)
     if (c.sprite && c.sprite.key === key) return c.sprite;
     const u = this.L.u, dpr = this.dpr;
     const ang = c.state === 'lot' ? DIR_ANG[c.dir] : -Math.PI / 2;
@@ -1169,7 +1302,7 @@ export class Game {
     cv.height = Math.ceil((oy + below) * dpr);
     const g = cv.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    D.drawVehicle(g, { len: c.len, pal: c.pal, x: ox, y: oy, ang, u, sx: 1, sy: 1, elev: 0, seats: c.seats, cover: c.cover, flash: 0, arrow: bright ? 1 : 0.15 });
+    D.drawVehicle(g, { len: c.len, pal: c.pal, pal2: c.pal2, x: ox, y: oy, ang, u, sx: 1, sy: 1, elev: 0, seats: c.seats, cover: c.cover, flash: 0, arrow: bright ? 1 : 0.15 });
     c.sprite = { canvas: cv, key, ox, oy, w: cv.width / dpr, h: cv.height / dpr };
     return c.sprite;
   }
@@ -1273,6 +1406,29 @@ export class Game {
         ctx.globalAlpha = 1;
       }
       if (this.bayOpenVis && !this.bayOpenVis[b]) this._drawClosedBay(ctx, b, bx, bw);
+      // "Not for you": the free painted bays blink when a vehicle of another colour asks for one.
+      if (this.noBay > 0 && this.sim.bayColor && this.sim.bayColor[b] && this.sim.bays[b] === -1 && this.sim.bayIsOpen(b)) {
+        ctx.globalAlpha = this.noBay * (0.55 + 0.45 * Math.sin(time * 22));
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.16 * u;
+        D.rr(ctx, bx - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, L.bayD * u - 0.2 * u, 0.16 * u);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // --- the space the ducks are standing in, lit so it is plain which lane they block ---
+    for (const d of this.ducks) {
+      const at = d.path[duckStep(d.path.length, this.sim.moves)];
+      const p = cellCenter(L, at[0], at[1]);
+      const glow = 0.5 + 0.5 * Math.sin(time * 3.2 + d.i);
+      ctx.strokeStyle = `rgba(255,214,60,${0.3 + 0.2 * glow})`;
+      ctx.lineWidth = 0.17 * u;
+      D.rr(ctx, p.x - 0.44 * u, p.y - 0.44 * u, 0.88 * u, 0.88 * u, 0.24 * u);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255,255,255,${0.8 + 0.2 * glow})`;
+      ctx.lineWidth = 0.065 * u;
+      ctx.stroke();
     }
 
     // --- queue ---
@@ -1322,6 +1478,8 @@ export class Game {
     list.length = 0;
     for (const o of this.obstacles) list.push(o);
     for (const g of this.garages) list.push(g);
+    for (const g of this.garnish) list.push(g);
+    for (const d of this.ducks) list.push(d);
     for (const c of this.cars) if (c.state !== 'gone' && c.state !== 'parked') list.push(c);
     list.sort((a, b) => (a.py ?? a.y) - (b.py ?? b.y));
     for (const it of list) {
@@ -1330,6 +1488,23 @@ export class Game {
         const s = this.introT < 0.8 ? easeOutBack(clamp(this.introT * 2.2 - it.i * 0.12, 0, 1)) : 1;
         if (s <= 0) continue;
         ctx.save();
+        if (it.kind === 'duck') {
+          ctx.translate(it.px, it.py);
+          ctx.scale(s, s);
+          D.drawDucks(ctx, 0, 0.04 * u, u, it.ang, time, it.walk, it.hop);
+          ctx.restore();
+          continue;
+        }
+        if (typeof it.kind === 'string' && it.kind !== 'garage') {
+          ctx.translate(it.px, it.py);
+          ctx.scale(s, s);
+          if (it.kind === 'gtree') D.drawTree(ctx, 0, 0, it.size, Math.sin(time * 1.1 + it.i) * it.size * 0.035, this.theme.trees[it.tone]);
+          else if (it.kind === 'gbush') D.drawBush(ctx, 0, 0, it.size, this.theme.bushes[it.tone % 2]);
+          else if (it.kind === 'xmas') D.drawXmasTree(ctx, 0, 0, u, time);
+          else D.drawSnowman(ctx, 0, 0, u * 1.05);
+          ctx.restore();
+          continue;
+        }
         ctx.translate(it.px + wob, it.py + 0.12 * u);
         ctx.scale(s, s);
         if (it.kind === 'garage') {
@@ -1358,7 +1533,7 @@ export class Game {
       if (c.wobble > 0) ang += Math.sin(c.wobble * 30) * c.wobble * 0.07;
       this._v = this._v || {};
       const v = this._v;
-      v.len = c.len; v.pal = c.pal; v.x = c.x; v.y = c.y; v.ang = ang; v.u = u * scale;
+      v.len = c.len; v.pal = c.pal; v.pal2 = c.pal2; v.x = c.x; v.y = c.y; v.ang = ang; v.u = u * scale;
       v.sx = sx; v.sy = sy; v.elev = c.elev; v.seats = c.seats; v.cover = c.cover; v.flash = c.flash;
       v.arrow = c.state === 'lot' ? c.arrow : 1;
       D.drawVehicle(ctx, v);

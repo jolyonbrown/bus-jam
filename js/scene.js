@@ -58,6 +58,9 @@ const FORECAST = [
   'clear', 'clear', 'rain', /* summer */ 'clear', 'clear', 'storm', /* autumn */ 'clear', 'windy', 'rain', /* winter */ 'snow', 'snow', 'blizzard',
   'clear', 'rain', 'storm', /* summer */ 'clear', 'clear', 'storm', /* autumn */ 'windy', 'rain', 'clear', /* winter */ 'snow', 'blizzard', 'snow',
   'rain', 'clear', 'clear', /* summer */ 'clear', 'storm', 'clear', /* autumn */ 'windy', 'storm',
+  // Levels 33-50. Each new idea is introduced on a calm day.
+  'clear', /* winter */ 'snow', 'blizzard', 'snow', /* spring */ 'clear', 'rain', 'clear', /* summer */ 'clear', 'storm', 'clear',
+  /* autumn */ 'windy', 'rain', 'storm', /* winter */ 'snow', 'blizzard', 'snow', /* spring */ 'rain', 'clear',
 ];
 
 export function themeFor(levelIndex) {
@@ -205,6 +208,175 @@ function arrowMark(ctx, x, y, ang, s) {
   ctx.closePath();
   ctx.fill();
   ctx.restore();
+}
+
+/**
+ * A pond filling a block of spaces: stone rim, water, lily pads. In winter it is frozen over.
+ * (x, y) is the top-left corner in pixels; w and h are in pixels too.
+ */
+export function paintPond(ctx, x, y, w, h, u, theme, rand) {
+  const winter = theme.name === 'winter';
+  const r = 0.44 * u;
+  ctx.fillStyle = 'rgba(10,14,30,0.28)';
+  D.rr(ctx, x + 0.06 * u, y + 0.1 * u, w - 0.1 * u, h - 0.1 * u, r); ctx.fill();
+  ctx.fillStyle = winter ? '#eef3f8' : '#ddd6c3';
+  D.rr(ctx, x + 0.05 * u, y + 0.05 * u, w - 0.1 * u, h - 0.1 * u, r); ctx.fill();
+  ctx.fillStyle = winter ? '#c5d2de' : '#b3ab97';
+  D.rr(ctx, x + 0.13 * u, y + 0.13 * u, w - 0.26 * u, h - 0.26 * u, r - 0.07 * u); ctx.fill();
+  const wx = x + 0.16 * u, wy = y + 0.17 * u, ww = w - 0.32 * u, wh = h - 0.33 * u;
+  ctx.save();
+  D.rr(ctx, wx, wy, ww, wh, r - 0.1 * u);
+  ctx.fillStyle = winter ? '#cfe4f1' : '#3f86ae';
+  ctx.fill();
+  ctx.clip();
+  // The rim's shadow along the far edge, and lighter water towards the near one.
+  ctx.fillStyle = winter ? 'rgba(90,120,150,0.2)' : 'rgba(10,30,60,0.28)';
+  ctx.fillRect(wx, wy, ww, 0.09 * u);
+  ctx.fillStyle = winter ? 'rgba(255,255,255,0.4)' : 'rgba(150,215,240,0.22)';
+  ctx.beginPath(); ctx.ellipse(wx + ww * 0.5, wy + wh * 0.72, ww * 0.42, wh * 0.26, 0, 0, 6.2832); ctx.fill();
+  ctx.lineCap = 'round';
+  if (winter) {
+    // Skate marks and a few cracks in the ice.
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = Math.max(1, 0.03 * u);
+    for (let i = 0; i < 5; i++) {
+      const sx = wx + (0.15 + rand() * 0.7) * ww, sy = wy + (0.15 + rand() * 0.7) * wh, a = rand() * 3.14, len = (0.2 + rand() * 0.3) * u;
+      ctx.beginPath();
+      ctx.moveTo(sx - Math.cos(a) * len, sy - Math.sin(a) * len);
+      ctx.quadraticCurveTo(sx + Math.sin(a) * len * 0.3, sy - Math.cos(a) * len * 0.3, sx + Math.cos(a) * len, sy + Math.sin(a) * len);
+      ctx.stroke();
+    }
+  } else {
+    ctx.strokeStyle = 'rgba(210,238,250,0.5)';
+    ctx.lineWidth = Math.max(1, 0.035 * u);
+    for (let i = 0; i < 4; i++) {
+      const sx = wx + (0.2 + rand() * 0.6) * ww, sy = wy + (0.2 + rand() * 0.6) * wh, len = (0.12 + rand() * 0.14) * u;
+      ctx.beginPath(); ctx.moveTo(sx - len, sy); ctx.quadraticCurveTo(sx, sy - 0.05 * u, sx + len, sy); ctx.stroke();
+    }
+    // Lily pads, or leaves that have blown in during the autumn.
+    const pads = Math.max(2, Math.round((ww * wh) / (u * u) * 0.9));
+    for (let i = 0; i < pads; i++) {
+      const lx = wx + (0.18 + rand() * 0.64) * ww, ly = wy + (0.2 + rand() * 0.6) * wh, a = rand() * 6.28;
+      if (theme.litter) {
+        ctx.fillStyle = theme.flowers[Math.floor(rand() * theme.flowers.length)];
+        ctx.beginPath(); ctx.ellipse(lx, ly, 0.1 * u, 0.05 * u, a, 0, 6.2832); ctx.fill();
+        continue;
+      }
+      ctx.fillStyle = '#2f8f55';
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.arc(lx, ly, 0.13 * u, a, a + 5.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#4bb673';
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.arc(lx, ly, 0.09 * u, a, a + 5.5); ctx.closePath(); ctx.fill();
+      if (i % 2 === 0) {
+        ctx.fillStyle = '#ffd9e8';
+        ctx.beginPath(); ctx.arc(lx, ly, 0.05 * u, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#ffb400';
+        ctx.beginPath(); ctx.arc(lx, ly, 0.022 * u, 0, 6.2832); ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/** A little garden: kerb, lawn in the season's colours, flowers. Trees and so on are props. */
+export function paintGarden(ctx, x, y, w, h, u, theme, rand) {
+  ctx.fillStyle = 'rgba(10,14,30,0.28)';
+  D.rr(ctx, x + 0.06 * u, y + 0.1 * u, w - 0.1 * u, h - 0.1 * u, 0.26 * u); ctx.fill();
+  ctx.fillStyle = '#ddd6c3';
+  D.rr(ctx, x + 0.05 * u, y + 0.05 * u, w - 0.1 * u, h - 0.1 * u, 0.26 * u); ctx.fill();
+  const gx = x + 0.14 * u, gy = y + 0.14 * u, gw = w - 0.28 * u, gh = h - 0.28 * u;
+  ctx.save();
+  D.rr(ctx, gx, gy, gw, gh, 0.18 * u);
+  ctx.fillStyle = theme.grass;
+  ctx.fill();
+  ctx.clip();
+  ctx.fillStyle = theme.stripe;
+  for (let sx = gx; sx < gx + gw; sx += 0.5 * u) ctx.fillRect(sx, gy, 0.25 * u, gh);
+  ctx.fillStyle = 'rgba(10,30,20,0.16)';
+  ctx.fillRect(gx, gy, gw, 0.07 * u);
+  const dots = Math.round((gw * gh) / (u * u) * 7);
+  for (let i = 0; i < dots; i++) {
+    const fx = gx + (0.08 + rand() * 0.84) * gw, fy = gy + (0.1 + rand() * 0.82) * gh, t = rand(), c = rand();
+    if (t >= Math.max(0.35, theme.flowerRate)) {
+      ctx.strokeStyle = theme.tuft;
+      ctx.lineWidth = Math.max(1, u * 0.03);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(fx - u * 0.05, fy); ctx.lineTo(fx - u * 0.08, fy - u * 0.09);
+      ctx.moveTo(fx, fy); ctx.lineTo(fx, fy - u * 0.12);
+      ctx.moveTo(fx + u * 0.05, fy); ctx.lineTo(fx + u * 0.08, fy - u * 0.09);
+      ctx.stroke();
+    } else if (theme.litter) {
+      ctx.fillStyle = theme.flowers[Math.floor(c * theme.flowers.length)];
+      ctx.beginPath(); ctx.ellipse(fx, fy, u * 0.08, u * 0.04, c * 6, 0, 6.2832); ctx.fill();
+    } else if (theme.flowers.length) {
+      ctx.fillStyle = theme.flowers[Math.floor(c * theme.flowers.length)];
+      const pr = u * 0.045;
+      for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(fx + Math.cos(k * 1.57) * pr, fy + Math.sin(k * 1.57) * pr, pr, 0, 6.2832); ctx.fill(); }
+      ctx.fillStyle = '#ffb400';
+      ctx.beginPath(); ctx.arc(fx, fy, pr * 0.7, 0, 6.2832); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** The trodden strip a duck family walks along. Cells are [x, y]; (ox, oy) is the lot's corner. */
+export function paintDuckPath(ctx, ox, oy, cells, u, theme) {
+  const xs = cells.map((c) => c[0]), ys = cells.map((c) => c[1]);
+  const x = ox + Math.min(...xs) * u + 0.1 * u, y = oy + Math.min(...ys) * u + 0.1 * u;
+  const w = (Math.max(...xs) - Math.min(...xs) + 1) * u - 0.2 * u, h = (Math.max(...ys) - Math.min(...ys) + 1) * u - 0.2 * u;
+  const winter = theme.name === 'winter';
+  ctx.fillStyle = winter ? '#6f6c6b' : '#6f5a3e';
+  D.rr(ctx, x, y, w, h, 0.3 * u); ctx.fill();
+  ctx.fillStyle = winter ? '#878482' : '#86694a';
+  D.rr(ctx, x + 0.06 * u, y + 0.06 * u, w - 0.12 * u, h - 0.12 * u, 0.25 * u); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.lineWidth = Math.max(1, 0.04 * u);
+  ctx.setLineDash([0.16 * u, 0.13 * u]);
+  D.rr(ctx, x + 0.02 * u, y + 0.02 * u, w - 0.04 * u, h - 0.04 * u, 0.28 * u); ctx.stroke();
+  ctx.setLineDash([]);
+  // Webbed footprints, left and right, along the strip.
+  const horiz = w > h;
+  ctx.fillStyle = winter ? 'rgba(40,40,50,0.45)' : 'rgba(48,32,16,0.5)';
+  const n = Math.round((horiz ? w : h) / (0.36 * u));
+  for (let i = 0; i < n; i++) {
+    const along = (i + 0.5) / n, side = (i % 2 ? 1 : -1) * 0.09 * u;
+    const fx = horiz ? x + along * w : x + w / 2 + side, fy = horiz ? y + h / 2 + side : y + along * h;
+    ctx.save();
+    ctx.translate(fx, fy);
+    if (!horiz) ctx.rotate(Math.PI / 2);
+    ctx.beginPath();
+    ctx.moveTo(-0.06 * u, 0); ctx.lineTo(0.06 * u, -0.055 * u); ctx.lineTo(0.035 * u, 0); ctx.lineTo(0.06 * u, 0.055 * u);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/** A bay painted for one colour. Bright and solid, so it is obvious even with a vehicle in it. */
+export function paintColourBay(ctx, x, y, w, h, u, pal, label) {
+  ctx.fillStyle = pal.base;
+  D.rr(ctx, x, y, w, h, 0.16 * u); ctx.fill();
+  ctx.save();
+  ctx.clip();
+  // Chevron bands pointing into the bay, in a slightly lighter shade.
+  ctx.strokeStyle = pal.light;
+  ctx.lineWidth = 0.13 * u;
+  ctx.beginPath();
+  for (let cy = y + h + 0.3 * u; cy > y - 0.3 * u; cy -= 0.52 * u) {
+    ctx.moveTo(x - 0.05 * u, cy); ctx.lineTo(x + w / 2, cy - 0.3 * u); ctx.lineTo(x + w + 0.05 * u, cy);
+  }
+  ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 0.08 * u;
+  D.rr(ctx, x, y, w, h, 0.16 * u); ctx.stroke();
+  if (label) {
+    ctx.fillStyle = pal.deep;
+    ctx.font = `600 ${0.42 * u}px Fredoka, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + w / 2, y + h - 0.38 * u);
+  }
 }
 
 export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
@@ -448,6 +620,14 @@ export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
     ctx.stroke();
   }
 
+  // --- landmarks and duck paths (their own random numbers, so nothing else shifts) ---
+  const frand = mulberry32(seed * 6151 + 101);
+  for (const f of level.features || []) {
+    const paint = f.kind === 'pond' ? paintPond : paintGarden;
+    paint(ctx, L.lotX + f.x * u, L.lotY + f.y * u, f.w * u, f.h * u, u, theme, frand);
+  }
+  for (const d of level.ducks || []) paintDuckPath(ctx, L.lotX, L.lotY, d.path, u, theme);
+
   // --- hedge and street furniture behind the queue ---
   for (let x = (L.cx % (0.85 * u)) - u; x < vw + u; x += 0.85 * u) {
     D.drawBush(ctx, x + (rand() - 0.5) * 0.2 * u, L.paveY0 - 0.02 * u + (rand() - 0.5) * 0.08 * u, (0.42 + rand() * 0.1) * u, theme.bushes[rand() < 0.5 ? 1 : 0]);
@@ -463,6 +643,14 @@ export function paintScenery(ctx, L, level, seed, theme, puddles = []) {
   if (theme.tint) {
     ctx.fillStyle = theme.tint;
     ctx.fillRect(0, 0, vw, vh);
+  }
+
+  // Painted bays are part of the puzzle, so they go on after the weather and keep their colour.
+  if (level.bayColor) {
+    for (let i = 0; i < L.B; i++) {
+      const c = level.bayColor[i];
+      if (c) paintColourBay(ctx, L.bays[i].x - bw / 2 + 0.07 * u, L.bayY0 + 0.1 * u, bw - 0.14 * u, L.bayD * u - 0.2 * u, u, D.PALETTE[c], String(i + 1));
+    }
   }
 }
 
