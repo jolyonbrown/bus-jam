@@ -55,18 +55,6 @@ export function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-/** Like rr, but only the rear (left-hand) corners are rounded: the back part of a vehicle. */
-function rrRear(ctx, x, y, w, h, r) {
-  r = Math.min(r, w, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + w, y);
-  ctx.lineTo(x + w, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
 function flashed(pal, f) {
   return {
     base: mix(pal.base, '#ffffff', f), light: mix(pal.light, '#ffffff', f), lighter: mix(pal.lighter, '#ffffff', f),
@@ -113,15 +101,46 @@ export function vehicleHeight(len) { const g = GEO[len]; return (g.body + g.cab 
 export function seatLocal(len, i) { return GEO[len].pips[i]; }
 
 /**
- * Two-tone vehicles: how many seats the front colour gets, and where along the vehicle the
- * colour changes (midway between the last front pair of seats and the first back pair).
+ * Two-tone vehicles. The two colours run side by side down the vehicle, so their passengers sit
+ * next to each other: the second colour has one seat in each row, along one side, starting from
+ * the front row. (A bus has four seats for its first colour and two for its second, so its back
+ * row is all first colour.)
  */
-export function frontSeatCount(len) { return 2 * Math.ceil(len / 2); }
-export function splitX(len) {
-  const pips = GEO[len].pips, n = frontSeatCount(len);
-  return (pips[n - 1][0] + pips[n][0]) / 2;
+export function firstSeatCount(len) { return 2 * Math.ceil(len / 2); }
+export function secondSeat(len, i) { return i % 2 === 1 && (i >> 1) < 2 * len - firstSeatCount(len); }
+/**
+ * Which seat a boarding passenger takes. The rules number a vehicle's places with the first
+ * colour's before the second colour's; this turns that number into a seat on the vehicle.
+ */
+export function seatFor(len, slot, twoTone) {
+  if (!twoTone) return slot;
+  const n1 = firstSeatCount(len), second = slot >= n1;
+  let k = second ? slot - n1 : slot;
+  for (let i = 0; i < 2 * len; i++) if (secondSeat(len, i) === second && k-- === 0) return i;
+  return slot;
 }
-const BAND = 0.035; // half the width of the cream band between the two colours
+/** How far back along the vehicle the second colour's side reaches (cell units, front is +x). */
+function secondFrom(len) {
+  const pips = GEO[len].pips, rows = 2 * len - firstSeatCount(len); // one of its seats per row
+  return rows >= len ? -GEO[len].L / 2 : (pips[2 * rows - 1][0] + pips[2 * rows][0]) / 2;
+}
+const BAND = 0.03; // half the width of the cream band between the two colours
+
+/** Paint the second colour's part of a rounded panel: the +y side, from x = from forwards. */
+function secondSide(ctx, x, y, w, h, r, from, colour, band) {
+  ctx.save();
+  rr(ctx, x, y, w, h, r);
+  ctx.clip();
+  const x0 = Math.max(x, from);
+  ctx.fillStyle = colour;
+  ctx.fillRect(x0, 0, x + w - x0, y + h);
+  if (band) {
+    ctx.fillStyle = band;
+    ctx.fillRect(x0 - (from > x ? BAND : 0), -BAND, x + w - x0 + BAND, BAND * 2);
+    if (from > x) ctx.fillRect(from - BAND, 0, BAND * 2, y + h);
+  }
+  ctx.restore();
+}
 
 function chevron(ctx, x, s, lw, colour, alpha) {
   ctx.globalAlpha = alpha;
@@ -139,7 +158,7 @@ function chevron(ctx, x, s, lw, colour, alpha) {
 
 /**
  * Draw a vehicle. v: { len, pal, x, y, ang, u, sx, sy, elev, seats:[{look,pop}], arrow, cover, flash }
- * A two-tone vehicle also has pal2: the colour of its back part and back seats.
+ * A two-tone vehicle also has pal2: the colour of its second side and the seats along it.
  */
 export function drawVehicle(ctx, v) {
   const g = GEO[v.len];
@@ -152,8 +171,7 @@ export function drawVehicle(ctx, v) {
     pal = flashed(pal, f);
     if (pal2) pal2 = flashed(pal2, f);
   }
-  const split = pal2 ? splitX(v.len) : 0;
-  const front = pal2 ? frontSeatCount(v.len) : 0;
+  const from2 = pal2 ? secondFrom(v.len) : 0;
   const sx = (v.sx || 1) * u, sy = (v.sy || 1) * u;
   const hl = g.L / 2, hw = g.W / 2;
   const top = g.body + g.cab + 1;
@@ -191,14 +209,8 @@ export function drawVehicle(ctx, v) {
       rr(ctx, -hl, -hw, g.L, g.W, g.r);
       ctx.fill();
       if (pal2 && g.stripe !== k) {
-        // The back part in the second colour, with a cream band where the two meet.
-        ctx.fillStyle = isTop ? pal2.base : k === 1 ? pal2.skirt : pal2.side;
-        rrRear(ctx, -hl, -hw, split + hl, g.W, g.r);
-        ctx.fill();
-        if (k >= 2) {
-          ctx.fillStyle = isTop ? '#fffdf4' : '#e6e1d2';
-          ctx.fillRect(split - BAND, -hw, BAND * 2, g.W);
-        }
+        // One side in the second colour, with a cream band where the two meet.
+        secondSide(ctx, -hl, -hw, g.L, g.W, g.r, from2, isTop ? pal2.base : k === 1 ? pal2.skirt : pal2.side, k < 2 ? null : isTop ? '#fffdf4' : '#e6e1d2');
       }
       if (k >= 2) {
         // Lights are painted on every body layer so they show on the visible flank too.
@@ -216,18 +228,9 @@ export function drawVehicle(ctx, v) {
       if (isTop) {
         // Soft sheen along the bonnet edge.
         ctx.globalAlpha = 0.55;
-        if (pal2) {
-          ctx.fillStyle = pal2.light;
-          rr(ctx, -hl + 0.1, -hw + 0.05, split - BAND - 0.04 + hl - 0.1, 0.07, 0.035);
-          ctx.fill();
-          ctx.fillStyle = pal.light;
-          rr(ctx, split + BAND + 0.04, -hw + 0.05, hl - 0.1 - split - BAND - 0.04, 0.07, 0.035);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = pal.light;
-          rr(ctx, -hl + 0.1, -hw + 0.05, g.L - 0.2, 0.07, 0.035);
-          ctx.fill();
-        }
+        ctx.fillStyle = pal.light;
+        rr(ctx, -hl + 0.1, -hw + 0.05, g.L - 0.2, 0.07, 0.035);
+        ctx.fill();
         ctx.globalAlpha = 1;
         if (v.len < 3 && !v.cover) chevron(ctx, g.arrow[0], g.arrow[1], v.len === 1 ? 0.045 : 0.06, '#ffffff', 0.35 + 0.65 * (v.arrow ?? 1));
       }
@@ -249,25 +252,11 @@ export function drawVehicle(ctx, v) {
       ctx.fillStyle = pal.light;
       rr(ctx, x0, -rhw, x1 - x0, rhw * 2, rad);
       ctx.fill();
-      if (pal2) {
-        ctx.fillStyle = pal2.light;
-        rrRear(ctx, x0, -rhw, split - x0, rhw * 2, rad);
-        ctx.fill();
-        ctx.fillStyle = '#fffdf4';
-        ctx.fillRect(split - BAND, -rhw, BAND * 2, rhw * 2);
-        ctx.globalAlpha = 0.5;
-        ctx.fillStyle = pal2.lighter;
-        rr(ctx, x0 + 0.05, -rhw + 0.035, split - BAND - 0.03 - x0 - 0.05, 0.05, 0.025);
-        ctx.fill();
-        ctx.fillStyle = pal.lighter;
-        rr(ctx, split + BAND + 0.03, -rhw + 0.035, x1 - 0.05 - split - BAND - 0.03, 0.05, 0.025);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = pal.lighter;
-        ctx.globalAlpha = 0.5;
-        rr(ctx, x0 + 0.05, -rhw + 0.035, x1 - x0 - 0.1, 0.05, 0.025);
-        ctx.fill();
-      }
+      if (pal2) secondSide(ctx, x0, -rhw, x1 - x0, rhw * 2, rad, from2, pal2.light, '#fffdf4');
+      ctx.fillStyle = pal.lighter;
+      ctx.globalAlpha = 0.5;
+      rr(ctx, x0 + 0.05, -rhw + 0.035, x1 - x0 - 0.1, 0.05, 0.025);
+      ctx.fill();
       ctx.globalAlpha = 1;
       if (v.cover) {
         // Dust sheet: a couple of creases and a big question mark, kept upright.
@@ -290,7 +279,7 @@ export function drawVehicle(ctx, v) {
         for (let i = 0; i < g.pips.length; i++) {
           const [px, py] = g.pips[i];
           const seat = seats[i];
-          ctx.fillStyle = pal2 && i >= front ? pal2.deep : pal.deep;
+          ctx.fillStyle = pal2 && secondSeat(v.len, i) ? pal2.deep : pal.deep;
           ctx.beginPath(); ctx.arc(px, py, g.pipR, 0, 6.2832); ctx.fill();
           if (seat) {
             const pop = seat.pop ?? 1;
@@ -314,10 +303,11 @@ export function drawVehicle(ctx, v) {
           }
         }
         if (g.pod) {
-          ctx.fillStyle = (pal2 || pal).lighter;
+          ctx.fillStyle = pal.lighter;
           rr(ctx, g.pod[0], -rhw + 0.07, g.pod[1] - g.pod[0], rhw * 2 - 0.14, 0.07);
           ctx.fill();
-          ctx.strokeStyle = (pal2 || pal).side;
+          if (pal2) secondSide(ctx, g.pod[0], -rhw + 0.07, g.pod[1] - g.pod[0], rhw * 2 - 0.14, 0.07, from2, pal2.lighter, null);
+          ctx.strokeStyle = pal.side;
           ctx.lineWidth = 0.022;
           ctx.beginPath();
           ctx.moveTo((g.pod[0] + g.pod[1]) / 2, -rhw + 0.11); ctx.lineTo((g.pod[0] + g.pod[1]) / 2, rhw - 0.11);

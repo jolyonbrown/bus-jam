@@ -8,7 +8,7 @@
 //   bayOpen    a bay stays closed until that many passengers have boarded
 //   garages    a building that rolls out its stock of vehicles one at a time, in order
 //   features   ponds and gardens: solid ground nothing can drive across
-//   color2     a two-tone vehicle: its front seats take one colour of passenger, its back seats another
+//   color2     a two-tone vehicle: so many of its seats take one colour of passenger, the rest another
 //   bayColor   a painted bay only takes vehicles of its own colour
 //   ducks      a family of ducks that waddles one square along its path each time a vehicle leaves
 //              the car park; nothing can drive through the square they are on
@@ -16,8 +16,8 @@
 export const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
 export const SEATS_PER_CELL = 2;
 
-/** How many of a two-tone vehicle's seats (the front ones) belong to its first colour. */
-export function frontSeats(len) { return 2 * Math.ceil(len / 2); }
+/** How many of a two-tone vehicle's seats belong to its first colour. */
+export function firstSeats(len) { return 2 * Math.ceil(len / 2); }
 
 /** Does this vehicle carry passengers of this colour? */
 export function serves(v, colour) { return v.color === colour || v.color2 === colour; }
@@ -64,7 +64,7 @@ export class Sim {
     const make = (v, id, extra) => ({
       tok: this.tok,
       id, x: v.x, y: v.y, len: v.len, dir: v.dir, color: v.color, color2: v.color2 || '',
-      cap: v.len * SEATS_PER_CELL, cap1: v.color2 ? frontSeats(v.len) : v.len * SEATS_PER_CELL,
+      cap: v.len * SEATS_PER_CELL, cap1: v.color2 ? firstSeats(v.len) : v.len * SEATS_PER_CELL,
       fill: 0, f2: 0, inLot: true, parked: false, gone: false, bay: -1, seq: -1,
       clamp: v.clamp || 0, lock: v.lock ?? -1, key: v.key ?? -1, garage: -1, ...extra,
     });
@@ -334,10 +334,11 @@ export class Sim {
     const target = this.boardingTarget();
     if (!target) return false;
     const u = this.own(target.id);
-    // Front seats are for the first colour, back seats for the second.
-    const front = u.color === this.queue[this.qi] && u.fill - u.f2 < u.cap1;
-    if (events) events.push({ t: 'board', qi: this.qi, id: u.id, seat: front ? u.fill - u.f2 : u.cap1 + u.f2 });
-    if (!front) u.f2++;
+    // Places are numbered with the first colour's before the second colour's. Where each one is
+    // on the vehicle is up to whoever draws it.
+    const first = u.color === this.queue[this.qi] && u.fill - u.f2 < u.cap1;
+    if (events) events.push({ t: 'board', qi: this.qi, id: u.id, seat: first ? u.fill - u.f2 : u.cap1 + u.f2 });
+    if (!first) u.f2++;
     u.fill++;
     this.qi++;
     if (u.fill === u.cap) {
@@ -463,8 +464,8 @@ export function validateLevel(level) {
     for (const [cx, cy] of vehicleCells(v)) mark(cx, cy, `vehicle ${i}`);
     if (v.color2) {
       if (v.len < 2 || v.color2 === v.color) errs.push(`vehicle ${i}: bad second colour`);
-      seats[v.color] = (seats[v.color] || 0) + frontSeats(v.len);
-      seats[v.color2] = (seats[v.color2] || 0) + v.len * SEATS_PER_CELL - frontSeats(v.len);
+      seats[v.color] = (seats[v.color] || 0) + firstSeats(v.len);
+      seats[v.color2] = (seats[v.color2] || 0) + v.len * SEATS_PER_CELL - firstSeats(v.len);
     } else seats[v.color] = (seats[v.color] || 0) + v.len * SEATS_PER_CELL;
     if (v.key !== undefined) keys.add(v.key);
     if (v.lock !== undefined) locks.add(v.lock);

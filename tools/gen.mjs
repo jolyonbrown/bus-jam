@@ -193,7 +193,7 @@ function assignColours(layout, spec, rand) {
   const order = shuffle(layout.vehicles.map((_, i) => i), rand);
   const colours = shuffle(spec.colours.split(''), rand);
   order.forEach((vi, k) => { layout.vehicles[vi].color = colours[k % colours.length]; });
-  // Two-tone vehicles: the longer ones, each with a second colour for its back seats.
+  // Two-tone vehicles: the longer ones, each with a second colour that takes some of the seats.
   let pool = layout.vehicles.map((_, i) => i).filter((i) => layout.vehicles[i].len >= 2);
   for (let n = 0; n < (spec.duo || 0) && pool.length; n++) {
     const vi = weighted(pool, pool.map((i) => layout.vehicles[i].len - 1), rand);
@@ -556,7 +556,7 @@ function ascii(level) {
     const [nx, ny] = noseCell(v);
     for (const [cx, cy] of vehicleCells(v)) {
       const nose = cx === nx && cy === ny;
-      // the back half of a two-tone vehicle shows its second colour
+      // this sketch has one letter per square, so a two-tone vehicle's second colour goes on its back squares
       const k = vehicleCells(v).findIndex(([ax, ay]) => ax === cx && ay === cy);
       const front = v.dir === 'E' || v.dir === 'S' ? k >= v.len - Math.ceil(v.len / 2) : k < Math.ceil(v.len / 2);
       const col = v.color2 && !front ? v.color2 : v.color;

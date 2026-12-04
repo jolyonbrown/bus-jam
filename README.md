@@ -51,7 +51,7 @@ park with 57 vehicles and 234 passengers.
 | 24 | Closed bays | Coned off until enough passengers have boarded |
 | 27 | Multi-storey garages | Roll vehicles out one at a time, in the order shown on the roof |
 | 33 | Ponds and gardens | Solid blocks of scenery in the middle of the car park: frozen ponds, snowmen and Christmas trees in winter |
-| 36 | Two-tone vehicles | Two colours: the front seats take one, the back seats the other, and it leaves when both are full |
+| 36 | Two-tone vehicles | Two colours share the ride, painted side by side with their passengers sitting next to each other; it leaves when every seat is full |
 | 39 | Painted bays | Take only vehicles of their own colour, and those vehicles always park there when the bay is free |
 | 42 | Ducks crossing | A duck family blocks one space of its path and waddles on a space each time a vehicle leaves |
 

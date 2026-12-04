@@ -513,6 +513,12 @@ export class Game {
    * Take back the last move. The rules are replayed from the start without it, and everything on
    * screen snaps to match: the vehicle is back in its space and its passengers back in the queue.
    */
+  /** The seat a boarding passenger takes (two-tone vehicles seat their colours side by side). */
+  _seat(ev) {
+    const car = this.cars[ev.id];
+    return D.seatFor(car.len, ev.seat, !!car.pal2);
+  }
+
   undo() {
     if (this.attract || !this.history.length || this.ended === 'won') return false;
     const last = this.history.pop();
@@ -520,7 +526,7 @@ export class Game {
     const seats = this.cars.map(() => []);
     for (const m of this.history) {
       for (const e of sim.move(m.id, m.bay)) {
-        if (e.t === 'board') seats[e.id][e.seat] = { look: this.people[e.qi].look, pop: 1 };
+        if (e.t === 'board') seats[e.id][this._seat(e)] = { look: this.people[e.qi].look, pop: 1 };
       }
     }
     this.sim = sim;
@@ -791,7 +797,7 @@ export class Game {
         const p = this.people[ev.qi];
         p.state = 'hop';
         const dist = Math.hypot(car.x - p.x, car.y - p.y);
-        this.flights.push({ p, car, seat: ev.seat, t: 0, x0: p.x, y0: p.y, dur: HOP_DUR * (0.8 + Math.min(1, dist / (9 * u)) * 0.5) });
+        this.flights.push({ p, car, seat: this._seat(ev), t: 0, x0: p.x, y0: p.y, dur: HOP_DUR * (0.8 + Math.min(1, dist / (9 * u)) * 0.5) });
         this.queueHead = ev.qi + 1;
         this.hopClock = this.fifo.length > 14 ? HOP_GAP * 0.65 : HOP_GAP;
         this.hopStreak++;

@@ -267,13 +267,55 @@ function serve() {
       const g = window.__mtj.game, sim = g.sim;
       const duo = sim.vehicles.filter((v) => v.color2);
       const drawn = duo.every((v) => g.cars[v.id].pal2 && g.cars[v.id].pal2 !== g.cars[v.id].pal);
-      // Seats: front colour fills the front, back colour the back, and nothing else gets on.
-      const v = duo[0], s2 = sim.clone(), u = s2.vehicles[v.id];
-      const front = v.cap1, back = v.cap - v.cap1;
-      return { n: duo.length, drawn, front, back, len: v.len, cap: v.cap, sameColour: duo.some((x) => x.color === x.color2) };
+      const v = duo[0];
+      const first = v.cap1, second = v.cap - v.cap1;
+      return { n: duo.length, drawn, first, second, len: v.len, cap: v.cap, sameColour: duo.some((x) => x.color === x.color2) };
     });
     check(r.n === 4 && r.drawn && !r.sameColour, `level 36: ${r.n} two-tone vehicles, each drawn in its two colours`);
-    check(r.front + r.back === r.cap && r.front >= 2 && r.back >= 2, `two-tone seats split ${r.front} front / ${r.back} back on a ${r.len}-space vehicle`);
+    check(r.first + r.second === r.cap && r.first >= 2 && r.second >= 2, `two-tone seats split ${r.first} and ${r.second} on a ${r.len}-space vehicle`);
+    // The two colours sit side by side: the second colour has one seat per row down one side,
+    // starting at the front, never a block at the back.
+    const seating = await page.evaluate(async () => {
+      const D = await import('./js/draw.js');
+      const out = [];
+      for (const len of [2, 3, 4]) {
+        const n = 2 * len, n1 = D.firstSeatCount(len);
+        const second = [];
+        for (let i = 0; i < n; i++) if (D.secondSeat(len, i)) second.push(i);
+        const rows = second.map((i) => i >> 1);
+        const used = new Set();
+        for (let slot = 0; slot < n; slot++) {
+          const seat = D.seatFor(len, slot, true);
+          if (D.secondSeat(len, seat) !== (slot >= n1)) out.push(`len ${len}: place ${slot} lands on the wrong colour's seat`);
+          used.add(seat);
+        }
+        if (used.size !== n) out.push(`len ${len}: two places share a seat`);
+        if (second.length !== n - n1) out.push(`len ${len}: ${second.length} second-colour seats, expected ${n - n1}`);
+        if (new Set(rows).size !== rows.length) out.push(`len ${len}: two second-colour seats in one row`);
+        if (!rows.includes(0)) out.push(`len ${len}: no second-colour seat in the front row`);
+        if (second.some((i) => D.secondSeat(len, i ^ 1))) out.push(`len ${len}: a second-colour seat without a first-colour neighbour`);
+      }
+      return out;
+    });
+    check(seating.length === 0, `two-tone passengers sit side by side, not front and back${seating.length ? ': ' + seating.join('; ') : ''}`);
+    // And in play: fill a two-tone vehicle and see where its passengers were put.
+    const sat = await page.evaluate(async () => {
+      const D = await import('./js/draw.js');
+      const g = window.__mtj.game, lv = g.level;
+      const sim = new (g.sim.constructor)(lv);
+      const seats = {};
+      for (const id of lv.solution) {
+        for (const e of sim.move(id) || []) {
+          if (e.t !== 'board' || !sim.vehicles[e.id].color2) continue;
+          const v = sim.vehicles[e.id];
+          const seat = D.seatFor(v.len, e.seat, true);
+          (seats[e.id] = seats[e.id] || []).push({ seat, second: lv.queue[e.qi] === v.color2 && D.secondSeat(v.len, seat), wanted: lv.queue[e.qi] === (D.secondSeat(v.len, seat) ? v.color2 : v.color) });
+        }
+      }
+      const all = Object.values(seats).flat();
+      return { vehicles: Object.keys(seats).length, boarded: all.length, right: all.every((s) => s.wanted) };
+    });
+    check(sat.vehicles === 4 && sat.boarded > 0 && sat.right, `every passenger on a two-tone vehicle takes a seat painted their colour (${sat.boarded} boardings on ${sat.vehicles} vehicles)`);
     await page.close();
   }
   {

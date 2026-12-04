@@ -50,7 +50,7 @@ const INTROS = {
   23: { key: 'repairs', tag: 'New hazard', title: 'Bay closed', text: 'Some bays start coned off. Each one opens when the number on it has counted down, one passenger boarded at a time.', art: 'repairs' },
   26: { key: 'garage', tag: 'New twist', title: 'Multi-storey', text: 'The garage rolls its vehicles out one at a time, in the order shown on its roof. The big dot is next.', art: 'garage' },
   32: { key: 'pond', tag: 'New scenery', title: 'Ponds & gardens', text: 'The town has been busy planting. Nothing drives through a pond or a garden, so some vehicles have a longer wait for a clear road.', art: 'pond' },
-  35: { key: 'duo', tag: 'New vehicle', title: 'Two-tone', text: 'Two colours, two sets of seats. The front seats take the front colour and the back seats take the back colour. It only leaves when both are full.', art: 'duo' },
+  35: { key: 'duo', tag: 'New vehicle', title: 'Two-tone', text: 'Two colours share the ride, sitting side by side. Each seat takes the colour painted around it, and the vehicle only leaves when every seat is full.', art: 'duo' },
   38: { key: 'paint', tag: 'New twist', title: 'Painted bays', text: 'A painted bay only takes vehicles of its own colour, and they always park there when it is free. Everyone else needs a plain bay.', art: 'paint' },
   41: { key: 'ducks', tag: 'New hazard', title: 'Ducks crossing', text: 'Nobody drives through a family of ducks. They waddle one space along their path each time a vehicle leaves, so sometimes it pays to wait.', art: 'ducks' },
 };
