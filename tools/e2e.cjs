@@ -346,6 +346,40 @@ function serve() {
     await page.close();
   }
   {
+    // A position a player sent in. One plain bay and the blue bay are free, the queue wants blue,
+    // and both blue vehicles are boxed in. Filling the plain bay with anything but the red bus in
+    // front of the blue car is a dead end, and the card must say why the blue bay did not help.
+    const page = await open('?level=39&unlock&speed=8');
+    await dismissIntro(page);
+    const setup = await page.evaluate(() => {
+      const g = window.__mtj.game;
+      const moved = [22, 29, 13, 21, 27, 26, 6, 16].every((id) => g.tapCar(id) === true);
+      const sim = g.sim;
+      return { moved, next: sim.queue[sim.qi], blueBayFree: sim.bays[0] === -1 && sim.bayColor[0] === 'b', free: sim.freeBayCount(), bluesOut: sim.vehicles.filter((v) => v.inLot && v.color === 'b' && sim.canExit(v)).length };
+    });
+    check(setup.moved && setup.next === 'b' && setup.blueBayFree && setup.free === 2 && setup.bluesOut === 0, 'level 39: rebuilt the position (blue next in the queue, blue bay free, no blue vehicle able to leave)');
+    await page.evaluate(() => window.__mtj.game.tapCar(30)); // a yellow car takes the last plain bay
+    await page.waitForSelector('#m-undo', { timeout: 15000 });
+    const card = await page.evaluate(() => ({ text: document.querySelector('#card .sub').textContent, tip: document.querySelector('#card .tip').textContent }));
+    check(/Every plain bay is taken\. The blue bay is still free, but only a blue vehicle may park there, and none of them can get out\./.test(card.text), `the Jammed card explains the empty painted bay: "${card.text}"`);
+    check(/last plain bay/.test(card.tip) && /blue vehicle out/.test(card.tip), 'and its tip is about painted bays');
+    await page.click('#m-undo');
+    await page.waitForTimeout(300);
+    const saved = await page.evaluate(() => {
+      const g = window.__mtj.game;
+      const bus = g.tapCar(14); // the red bus that was boxing the blue car in
+      const playing = g.sim.status === 'playing';
+      // Now the blue bay is the only one free, so that is where the blue car has to go.
+      const onlyBlueBay = g.sim.freeBayCount() === 1 && g.sim.bays[0] === -1;
+      const before = g.sim.qi;
+      const blue = g.tapCar(4);
+      // Four blue passengers were waiting: the car fills and drives straight off again.
+      return { bus, playing, onlyBlueBay, blue, boarded: g.sim.qi - before, gone: g.sim.vehicles[4].gone, status: g.sim.status };
+    });
+    check(saved.bus && saved.playing && saved.onlyBlueBay && saved.blue && saved.boarded >= 4 && saved.gone && saved.status === 'playing', 'moving the red bus instead lets the blue car out, and it takes the blue bay');
+    await page.close();
+  }
+  {
     // Find a level where the ducks are in somebody's way at some point of the stored solution.
     let done = false;
     for (const lv of [42, 43, 44, 45, 47, 48, 49, 50]) {

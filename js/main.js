@@ -103,6 +103,26 @@ function failTip() {
   return tips[(fails + current) % tips.length];
 }
 const COLOUR_WORD = { r: 'red', b: 'blue', y: 'yellow', g: 'green', p: 'purple', o: 'orange', c: 'cyan' };
+const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0]);
+
+/**
+ * Why the level is jammed, in words. A painted bay standing empty looks like a way out, so when
+ * there is one the card says whose bay it is and why nobody could use it.
+ */
+function jamReason() {
+  const sim = game.sim;
+  const free = [];
+  (sim.bayColor || []).forEach((c, b) => { if (c && sim.bays[b] === -1 && sim.bayIsOpen(b) && !free.includes(c)) free.push(c); });
+  if (!free.length) return { text: 'Every bay is taken and the next passenger has no ride.', tip: failTip() };
+  const names = listed(free.map((c) => `<b>${COLOUR_WORD[c]}</b>`));
+  const plain = listed(free.map((c) => COLOUR_WORD[c]));
+  const many = free.length > 1;
+  const waiting = sim.vehicles.some((v) => v.inLot && free.some((c) => serves(v, c)));
+  return {
+    text: `Every plain bay is taken. The ${names} ${many ? 'bays are' : 'bay is'} still free, but only ${many ? `${plain} vehicles` : `a ${plain} vehicle`} may park there, and ${waiting ? 'none of them can get out' : 'there are none left to bring out'}.`,
+    tip: `Down to your last plain bay? Before you fill it, check the next passenger has a ride, or that the move lets a ${free.map((c) => COLOUR_WORD[c]).join(' or ')} vehicle out.`,
+  };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Game + sizing
@@ -301,7 +321,7 @@ function onEvent(type, data) {
   }
   if (type === 'nobay') {
     const names = data.colours.map((c) => COLOUR_WORD[c]);
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+    const list = listed(names);
     toast(names.length ? `<b>No bay for that one!</b> The free ${names.length > 1 ? 'bays are' : 'bay is'} painted for <b>${list}</b> only.` : '<b>No bay free!</b>', 3800);
   }
   if (type === 'ducks') toast('<b>Ducks crossing!</b> They waddle on one space each time a vehicle leaves.', 3600);
@@ -433,11 +453,12 @@ function onEnd(result, stats, attract) {
     for (const id of ['m-levels', 'm-levels2']) if ($(id)) $(id).addEventListener('click', () => { audio.play('click'); showLevels(); });
     $('m-replay').addEventListener('click', () => { audio.play('click'); startLevel(current, true); });
   } else {
+    const why = jamReason();
     openModal(`
       <span class="tag">Level ${current + 1} · ${LEVELS[current].name}</span>
       <h2 class="bad">Jammed!</h2>
-      <p class="sub">${game.sim.freeBayCount() > 0 ? 'The only free bay is painted for a colour that cannot reach it, and the next passenger has no ride.' : 'Every bay is taken and the next passenger has no ride.'}</p>
-      <p class="tip">${failTip()}</p>
+      <p class="sub">${why.text}</p>
+      <p class="tip">${why.tip}</p>
       <div class="actions">
         <button class="btn" id="m-undo">Undo last move</button>
         <div class="row"><button class="btn plain" id="m-retry">Start again</button><button class="btn plain" id="m-levels">Levels</button></div>
