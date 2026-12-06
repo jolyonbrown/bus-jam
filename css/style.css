@@ -237,6 +237,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .chip::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #7d84ad; vertical-align: 1px; }
 .chip[aria-pressed='true']::before { background: var(--green); box-shadow: 0 0 0 3px rgba(62, 197, 108, 0.3); }
 .chip[aria-pressed='false'] { color: #c5c9e6; }
+.chip.plain::before { display: none; } /* not a switch, so no light */
 
 /* ---------- level select ---------- */
 #levels { display: flex; place-items: initial; }
@@ -305,6 +306,25 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .card .row { display: flex; gap: 12px; justify-content: center; }
 .card .row .btn { min-width: 0; font-size: 17px; padding: 10px 18px 11px; }
 .card canvas.art { width: 220px; height: 130px; margin: 2px auto 6px; display: block; }
+/* About: who made it, and where to find them. */
+.card .links { display: grid; gap: 10px; margin: 2px 0 18px; }
+.card .links a {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 10px;
+  padding: 11px 16px 12px;
+  border-radius: 16px;
+  background: #eceaf4;
+  box-shadow: 0 4px 0 #c3c0d6;
+  color: var(--navy);
+  font-size: 17px;
+  text-decoration: none;
+}
+.card .links a b { font-weight: 600; }
+.card .links a span { font-size: 15px; font-weight: 500; color: #6d6885; }
+.card .links a:active { transform: translateY(3px); box-shadow: 0 1px 0 #c3c0d6; }
+.card .links a:focus-visible { outline: 3px solid var(--navy); outline-offset: 2px; }
+.card .links a.kofi { background: var(--yellow); box-shadow: 0 4px 0 var(--yellow-d); }
+.card .links a.kofi:active { box-shadow: 0 1px 0 var(--yellow-d); }
+.card .links a.kofi span { color: #6b5200; }
 /* Pages of the "How to play" card share one space, so the buttons stay put while flipping through. */
 .card .stack { display: grid; grid-template-columns: minmax(0, 1fr); }
 .card .stack > * { grid-area: 1 / 1; }

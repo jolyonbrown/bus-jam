@@ -365,7 +365,27 @@ function openModal(html) {
   const first = $('card').querySelector('.btn');
   if (first) first.focus({ preventScroll: true });
 }
-function closeModal() { $('modal').hidden = true; guide = null; }
+function closeModal() { $('modal').hidden = true; guide = null; about = false; }
+
+// "About" (on the title screen): who made the game, and where to find them.
+let about = false;
+function showAbout() {
+  const link = (href, label, where, cls = '') => `<a href="${href}" target="_blank" rel="noopener"${cls ? ` class="${cls}"` : ''}><b>${label}</b><span>${where}</span></a>`;
+  openModal(`
+    <span class="tag">About</span>
+    <h2>Mind the Jam!</h2>
+    <p class="sub">A traffic-jam puzzle made by Jolyon Brown for his favourite puzzler.</p>
+    <p class="sub">No ads, no lives, no time limits. Just jams.</p>
+    <nav class="links">
+      ${link('https://jolyonbrown.com', 'Blog', 'jolyonbrown.com')}
+      ${link('https://github.com/jolyonbrown', 'GitHub', '@jolyonbrown')}
+      ${link('https://x.com/eddie_catflap', 'X', '@eddie_catflap')}
+      ${link('https://ko-fi.com/eddie_catflap', 'Buy me a coffee', 'Ko-fi', 'kofi')}
+    </nav>
+    <div class="actions"><button class="btn plain" id="m-ok">Close</button></div>`);
+  about = true;
+  $('m-ok').addEventListener('click', () => { audio.play('click'); closeModal(); });
+}
 
 // "How to play" (in the menu): the explainer cards for this level, to flip through.
 let guide = null;
@@ -667,13 +687,14 @@ $('opt-big').addEventListener('change', (e) => {
 });
 $('chip-sfx').addEventListener('click', () => { save.sfx = !save.sfx; applySound(); audio.play('click'); });
 $('chip-music').addEventListener('click', () => { save.music = !save.music; applySound(); });
+$('chip-about').addEventListener('click', () => { audio.play('click'); showAbout(); });
 
 window.addEventListener('keydown', (e) => {
   if (guide && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     flipGuide(e.key === 'ArrowLeft' ? -1 : 1);
   } else if (e.key === 'Escape') {
     if (!$('sound-menu').hidden) $('sound-menu').hidden = true;
-    else if (guide) closeModal();
+    else if (guide || about) closeModal();
     else if (mode === 'play' && $('modal').hidden) showLevels();
     else if (mode === 'levels') showTitle();
   } else if (mode === 'play' && (e.key === 'u' || e.key === 'U' || ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')))) {

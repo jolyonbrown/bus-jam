@@ -516,6 +516,17 @@ function serve() {
   // Menus render and navigate.
   {
     const page = await open('', { width: 1280, height: 800 });
+    // About, on the title screen: who made it, with links that open in a new tab.
+    await page.click('#chip-about');
+    const about = await page.evaluate(() => ({
+      open: !document.getElementById('modal').hidden,
+      links: [...document.querySelectorAll('#card .links a')].map((a) => `${a.href} ${a.target} ${a.rel}`),
+    }));
+    const wanted = ['https://jolyonbrown.com/', 'https://github.com/jolyonbrown', 'https://x.com/eddie_catflap', 'https://ko-fi.com/eddie_catflap'].map((u) => `${u} _blank noopener`);
+    check(about.open && about.links.join('|') === wanted.join('|'), `About lists the four links, each opening in a new tab (${about.links.length} found)`);
+    await page.click('#m-ok');
+    const closed = await page.evaluate(() => document.getElementById('modal').hidden && !document.getElementById('title').hidden);
+    check(closed, 'closing About returns to the title screen');
     await page.click('#btn-levels');
     await page.waitForSelector('.tile');
     const tiles = await page.$$eval('.tile', (t) => t.length);

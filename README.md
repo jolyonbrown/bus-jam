@@ -88,6 +88,7 @@ and windy levels have a quiet bed of rain or wind under the music.
 - Sound effects and music are synthesised in the browser, with separate switches.
 - Progress and settings are saved in the browser, per device.
 - Add it to a phone or tablet Home Screen and it opens full-screen like an app.
+- **About**, on the title screen, says who made it and links to the blog, GitHub, X and Ko-fi.
 
 Handy URL switches: `?unlock` opens every level, `?level=7` jumps straight to a level.
 
